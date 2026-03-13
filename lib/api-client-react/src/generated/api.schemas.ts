@@ -94,3 +94,10 @@ export type GetDepartementsParams = {
 export type GetCommunesParams = {
   departement: string;
 };
+
+export type SearchCommunesParams = {
+  /**
+   * @minLength 2
+   */
+  q: string;
+};

@@ -5,7 +5,6 @@ import {
   Route,
   Loader2,
   ChevronDown,
-  Navigation,
   Globe2,
   Flag,
   ArrowRight,
@@ -548,31 +547,9 @@ export default function RouteGenerator() {
         </div>
       </aside>
 
-      {/* ── Map ── */}
-      <main className="flex-1 relative bg-slate-100 z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
-        {routeData ? (
-          <MapPanel villages={routeData.villages} />
-        ) : (
-          <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center relative bg-gradient-to-br from-slate-50 to-slate-100">
-            <div className="absolute inset-0 bg-gradient-to-br from-slate-50/90 to-slate-100/95 backdrop-blur-[2px]" />
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              transition={{ duration: 0.5 }}
-              className="relative z-10 max-w-md"
-            >
-              <div className="w-24 h-24 mx-auto mb-6 rounded-3xl bg-white shadow-xl shadow-black/5 flex items-center justify-center border border-border/50">
-                <Navigation className="w-10 h-10 text-primary/60" />
-              </div>
-              <h2 className="text-3xl font-display font-bold text-foreground mb-3">
-                Votre carte apparaîtra ici
-              </h2>
-              <p className="text-muted-foreground leading-relaxed">
-                Sélectionnez une région, un département et un point de départ pour générer un parcours optimisé.
-              </p>
-            </motion.div>
-          </div>
-        )}
+      {/* ── Map — toujours visible ── */}
+      <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
+        <MapPanel villages={routeData?.villages} />
       </main>
 
     </div>

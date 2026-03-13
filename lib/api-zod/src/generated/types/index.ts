@@ -19,4 +19,5 @@ export * from "./getDepartementsParams";
 export * from "./healthStatus";
 export * from "./region";
 export * from "./regionsResponse";
+export * from "./searchCommunesParams";
 export * from "./villageStop";

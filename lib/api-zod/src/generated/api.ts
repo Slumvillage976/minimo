@@ -67,6 +67,28 @@ export const GetCommunesResponse = zod.object({
 });
 
 /**
+ * Full-text search of communes by name or postal code (max 20 results)
+ * @summary Search communes across all departments
+ */
+export const searchCommunesQueryQMin = 2;
+
+export const SearchCommunesQueryParams = zod.object({
+  q: zod.coerce.string().min(searchCommunesQueryQMin),
+});
+
+export const SearchCommunesResponse = zod.object({
+  communes: zod.array(
+    zod.object({
+      nom: zod.string(),
+      codePostal: zod.string(),
+      departement: zod.string(),
+      lat: zod.number(),
+      lng: zod.number(),
+    }),
+  ),
+});
+
+/**
  * Generates an optimized tour between villages starting from a given commune
  * @summary Generate a route between villages
  */

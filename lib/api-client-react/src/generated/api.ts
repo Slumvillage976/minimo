@@ -26,6 +26,7 @@ import type {
   GetDepartementsParams,
   HealthStatus,
   RegionsResponse,
+  SearchCommunesParams,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
@@ -371,6 +372,101 @@ export function useGetCommunes<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetCommunesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Full-text search of communes by name or postal code (max 20 results)
+ * @summary Search communes across all departments
+ */
+export const getSearchCommunesUrl = (params: SearchCommunesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/search-communes?${stringifiedParams}`
+    : `/api/search-communes`;
+};
+
+export const searchCommunes = async (
+  params: SearchCommunesParams,
+  options?: RequestInit,
+): Promise<CommunesResponse> => {
+  return customFetch<CommunesResponse>(getSearchCommunesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getSearchCommunesQueryKey = (params?: SearchCommunesParams) => {
+  return [`/api/search-communes`, ...(params ? [params] : [])] as const;
+};
+
+export const getSearchCommunesQueryOptions = <
+  TData = Awaited<ReturnType<typeof searchCommunes>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  params: SearchCommunesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof searchCommunes>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getSearchCommunesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof searchCommunes>>> = ({
+    signal,
+  }) => searchCommunes(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof searchCommunes>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type SearchCommunesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof searchCommunes>>
+>;
+export type SearchCommunesQueryError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Search communes across all departments
+ */
+
+export function useSearchCommunes<
+  TData = Awaited<ReturnType<typeof searchCommunes>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  params: SearchCommunesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof searchCommunes>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getSearchCommunesQueryOptions(params, options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

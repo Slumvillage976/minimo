@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, communesTable } from "@workspace/db";
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, ilike, or } from "drizzle-orm";
 import {
   GetRegionsResponse,
   GetDepartementsQueryParams,
@@ -63,6 +63,35 @@ router.get("/communes", async (req, res): Promise<void> => {
 
   const data = GetCommunesResponse.parse({ communes: rows });
   res.json(data);
+});
+
+router.get("/search-communes", async (req, res): Promise<void> => {
+  const q = req.query.q as string | undefined;
+  if (!q || q.trim().length < 2) {
+    res.status(400).json({ error: "invalid_params", message: "Query must be at least 2 characters" });
+    return;
+  }
+
+  const term = q.trim();
+  const rows = await db
+    .select({
+      nom: communesTable.nom,
+      codePostal: communesTable.codePostal,
+      departement: communesTable.departement,
+      lat: communesTable.lat,
+      lng: communesTable.lng,
+    })
+    .from(communesTable)
+    .where(
+      or(
+        ilike(communesTable.nom, `%${term}%`),
+        ilike(communesTable.codePostal, `${term}%`)
+      )
+    )
+    .orderBy(communesTable.nom)
+    .limit(20);
+
+  res.json({ communes: rows });
 });
 
 export default router;
