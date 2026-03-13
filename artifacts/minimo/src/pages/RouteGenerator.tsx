@@ -1,37 +1,269 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Map as MapIcon, 
-  MapPin, 
-  Route, 
-  Loader2, 
-  ChevronDown, 
+import {
+  Map as MapIcon,
+  Route,
+  Loader2,
+  ChevronDown,
   Navigation,
   Globe2,
   Flag,
-  ArrowRight
+  ArrowRight,
+  Search,
+  X,
+  MapPin,
 } from 'lucide-react';
-import { 
-  useGetRegions, 
-  useGetDepartements, 
-  useGetCommunes, 
-  useGenerateRoute 
+import {
+  useGetRegions,
+  useGetDepartements,
+  useGetCommunes,
+  useGenerateRoute,
 } from '@workspace/api-client-react';
 import { MapPanel } from '@/components/MapPanel';
 import { cn } from '@/lib/utils';
-import type { GenerateRouteRequestMode } from '@workspace/api-client-react/src/generated/api.schemas';
+import type { GenerateRouteRequestMode, Commune } from '@workspace/api-client-react/src/generated/api.schemas';
+
+// ── Searchable Commune Picker ────────────────────────────────────────────────
+
+interface CommuneSearchProps {
+  communes: Commune[];
+  value: string;
+  onChange: (nom: string) => void;
+  disabled?: boolean;
+  isLoading?: boolean;
+}
+
+function CommuneSearch({ communes, value, onChange, disabled, isLoading }: CommuneSearchProps) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [highlighted, setHighlighted] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  // Display label for selected value
+  const selectedLabel = useMemo(() => {
+    if (!value) return '';
+    const found = communes.find((c) => c.nom === value);
+    return found ? `${found.nom} (${found.codePostal})` : value;
+  }, [value, communes]);
+
+  // Filter communes based on query
+  const filtered = useMemo(() => {
+    if (!query.trim()) return communes.slice(0, 80);
+    const q = query.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return communes
+      .filter((c) => {
+        const name = c.nom.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const cp = c.codePostal;
+        return name.includes(q) || cp.includes(query);
+      })
+      .slice(0, 80);
+  }, [communes, query]);
+
+  // Close on outside click
+  useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false);
+        setQuery('');
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, []);
+
+  // Reset highlight when filtered list changes
+  useEffect(() => {
+    setHighlighted(0);
+  }, [filtered]);
+
+  // Scroll highlighted item into view
+  useEffect(() => {
+    if (!listRef.current) return;
+    const item = listRef.current.children[highlighted] as HTMLElement | undefined;
+    item?.scrollIntoView({ block: 'nearest' });
+  }, [highlighted]);
+
+  const selectCommune = useCallback((nom: string) => {
+    onChange(nom);
+    setOpen(false);
+    setQuery('');
+    inputRef.current?.blur();
+  }, [onChange]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open) { setOpen(true); return; }
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault();
+        setHighlighted((h) => Math.min(h + 1, filtered.length - 1));
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        setHighlighted((h) => Math.max(h - 1, 0));
+        break;
+      case 'Enter':
+        e.preventDefault();
+        if (filtered[highlighted]) selectCommune(filtered[highlighted].nom);
+        break;
+      case 'Escape':
+        setOpen(false);
+        setQuery('');
+        break;
+    }
+  };
+
+  const handleInputClick = () => {
+    if (!disabled && !isLoading) {
+      setOpen(true);
+      setQuery('');
+    }
+  };
+
+  const handleClear = () => {
+    onChange('');
+    setQuery('');
+    setOpen(false);
+    inputRef.current?.focus();
+  };
+
+  return (
+    <div ref={wrapperRef} className="relative">
+      {/* Input */}
+      <div className={cn(
+        "relative flex items-center w-full rounded-xl border-2 transition-all",
+        open
+          ? "border-primary bg-white ring-4 ring-primary/10"
+          : "border-transparent bg-secondary/50 hover:border-border",
+        disabled && "opacity-50 cursor-not-allowed"
+      )}>
+        {isLoading ? (
+          <Loader2 className="absolute left-4 w-4 h-4 text-primary animate-spin shrink-0" />
+        ) : (
+          <Search className="absolute left-4 w-4 h-4 text-muted-foreground shrink-0" />
+        )}
+
+        <input
+          ref={inputRef}
+          type="text"
+          disabled={disabled || isLoading}
+          placeholder={
+            isLoading
+              ? 'Chargement des communes...'
+              : value
+              ? selectedLabel
+              : 'Rechercher une commune, un village...'
+          }
+          value={open ? query : value ? selectedLabel : ''}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={handleInputClick}
+          onClick={handleInputClick}
+          onKeyDown={handleKeyDown}
+          className="w-full bg-transparent pl-10 pr-10 py-3.5 text-foreground font-medium outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed text-sm"
+        />
+
+        {value && !open && (
+          <button
+            type="button"
+            onClick={handleClear}
+            className="absolute right-3 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+        {!value && !open && (
+          <ChevronDown className="absolute right-4 w-4 h-4 text-muted-foreground pointer-events-none" />
+        )}
+      </div>
+
+      {/* Dropdown */}
+      <AnimatePresence>
+        {open && !disabled && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-white border border-border rounded-xl shadow-xl overflow-hidden"
+          >
+            {/* Result count info */}
+            {query && (
+              <div className="px-3 py-2 text-xs text-muted-foreground border-b border-border/50 bg-secondary/30">
+                {filtered.length === 0
+                  ? 'Aucune commune trouvée'
+                  : `${filtered.length} résultat${filtered.length > 1 ? 's' : ''}${filtered.length === 80 ? ' (affichage limité à 80)' : ''}`}
+              </div>
+            )}
+            {!query && communes.length > 80 && (
+              <div className="px-3 py-2 text-xs text-muted-foreground border-b border-border/50 bg-secondary/30">
+                {communes.length} communes — tapez pour filtrer
+              </div>
+            )}
+
+            <ul
+              ref={listRef}
+              className="max-h-60 overflow-y-auto py-1"
+              role="listbox"
+            >
+              {filtered.length === 0 ? (
+                <li className="px-4 py-8 text-center text-sm text-muted-foreground">
+                  <Search className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                  Aucune commune trouvée pour « {query} »
+                </li>
+              ) : (
+                filtered.map((commune, i) => (
+                  <li
+                    key={`${commune.codePostal}-${i}`}
+                    role="option"
+                    aria-selected={commune.nom === value}
+                    onMouseEnter={() => setHighlighted(i)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectCommune(commune.nom);
+                    }}
+                    className={cn(
+                      "flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors text-sm",
+                      i === highlighted ? "bg-primary/8 text-primary" : "text-foreground hover:bg-secondary/60",
+                      commune.nom === value && "font-semibold"
+                    )}
+                  >
+                    <MapPin className={cn(
+                      "w-3.5 h-3.5 shrink-0",
+                      i === highlighted ? "text-primary" : "text-muted-foreground/50"
+                    )} />
+                    <span className="flex-1 truncate font-medium">{commune.nom}</span>
+                    <span className={cn(
+                      "text-xs px-2 py-0.5 rounded-md shrink-0",
+                      i === highlighted ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground"
+                    )}>
+                      {commune.codePostal}
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function RouteGenerator() {
-  // Form State
   const [selectedRegion, setSelectedRegion] = useState<string>('');
   const [selectedDept, setSelectedDept] = useState<string>('');
   const [selectedCommune, setSelectedCommune] = useState<string>('');
   const [villageCount, setVillageCount] = useState<number>(10);
   const [mode, setMode] = useState<GenerateRouteRequestMode>('logical');
 
-  // Queries
   const { data: regionsData, isLoading: isLoadingRegions } = useGetRegions();
-  
+
   const { data: deptsData, isLoading: isLoadingDepts } = useGetDepartements(
     { region: selectedRegion },
     { query: { enabled: !!selectedRegion } }
@@ -42,18 +274,12 @@ export default function RouteGenerator() {
     { query: { enabled: !!selectedDept } }
   );
 
-  // Mutation
   const { mutate: generateRoute, data: routeData, isPending: isGenerating, error } = useGenerateRoute();
 
   const handleGenerate = () => {
     if (!selectedCommune || !selectedDept) return;
     generateRoute({
-      data: {
-        startCommune: selectedCommune,
-        departement: selectedDept,
-        villageCount,
-        mode
-      }
+      data: { startCommune: selectedCommune, departement: selectedDept, villageCount, mode },
     });
   };
 
@@ -68,12 +294,14 @@ export default function RouteGenerator() {
     setSelectedCommune('');
   };
 
+  const canGenerate = !!selectedCommune && !isGenerating;
+
   return (
     <div className="flex flex-col lg:flex-row h-screen w-full overflow-hidden bg-background">
-      
-      {/* Sidebar Panel */}
+
+      {/* ── Sidebar ── */}
       <aside className="w-full lg:w-[420px] xl:w-[480px] shrink-0 border-r border-border/60 bg-white/90 backdrop-blur-2xl shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)] z-20 flex flex-col h-[50vh] lg:h-screen overflow-y-auto">
-        
+
         {/* Header */}
         <div className="p-6 lg:p-8 border-b border-border/50 bg-white/50 sticky top-0 z-10 backdrop-blur-md">
           <div className="flex items-center gap-3 mb-2">
@@ -88,14 +316,15 @@ export default function RouteGenerator() {
         </div>
 
         <div className="p-6 lg:p-8 flex flex-col gap-8">
-          {/* Section 1: Configuration Form */}
+
+          {/* Zone de recherche */}
           <div className="flex flex-col gap-5">
             <h2 className="text-lg font-display font-semibold text-foreground flex items-center gap-2">
               <Globe2 className="w-5 h-5 text-primary" />
               Zone de recherche
             </h2>
 
-            {/* Region Select */}
+            {/* Région */}
             <div className="space-y-2">
               <label className="text-sm font-semibold text-foreground/80 ml-1">Région</label>
               <div className="relative">
@@ -103,18 +332,21 @@ export default function RouteGenerator() {
                   value={selectedRegion}
                   onChange={handleRegionChange}
                   disabled={isLoadingRegions}
-                  className="w-full appearance-none bg-secondary/50 border-2 border-transparent hover:border-border focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10 rounded-xl px-4 py-3.5 text-foreground font-medium transition-all outline-none disabled:opacity-50 cursor-pointer"
+                  className="w-full appearance-none bg-secondary/50 border-2 border-transparent hover:border-border focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10 rounded-xl px-4 py-3.5 text-foreground font-medium transition-all outline-none disabled:opacity-50 cursor-pointer text-sm"
                 >
                   <option value="">Sélectionnez une région...</option>
-                  {regionsData?.regions.map(r => (
+                  {regionsData?.regions.map((r) => (
                     <option key={r.code} value={r.code}>{r.nom}</option>
                   ))}
                 </select>
-                <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground pointer-events-none" />
+                {isLoadingRegions
+                  ? <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-primary animate-spin" />
+                  : <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                }
               </div>
             </div>
 
-            {/* Department Select */}
+            {/* Département */}
             <div className="space-y-2">
               <label className="text-sm font-semibold text-foreground/80 ml-1">Département</label>
               <div className="relative">
@@ -122,48 +354,43 @@ export default function RouteGenerator() {
                   value={selectedDept}
                   onChange={handleDeptChange}
                   disabled={!selectedRegion || isLoadingDepts}
-                  className="w-full appearance-none bg-secondary/50 border-2 border-transparent hover:border-border focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10 rounded-xl px-4 py-3.5 text-foreground font-medium transition-all outline-none disabled:opacity-50 cursor-pointer"
+                  className="w-full appearance-none bg-secondary/50 border-2 border-transparent hover:border-border focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10 rounded-xl px-4 py-3.5 text-foreground font-medium transition-all outline-none disabled:opacity-50 cursor-pointer text-sm"
                 >
                   <option value="">Sélectionnez un département...</option>
-                  {deptsData?.departements.map(d => (
-                    <option key={d.code} value={d.code}>{d.code} - {d.nom}</option>
+                  {deptsData?.departements.map((d) => (
+                    <option key={d.code} value={d.code}>{d.code} – {d.nom}</option>
                   ))}
                 </select>
-                {isLoadingDepts ? (
-                  <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-primary animate-spin" />
-                ) : (
-                  <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground pointer-events-none" />
-                )}
+                {isLoadingDepts
+                  ? <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-primary animate-spin" />
+                  : <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
+                }
               </div>
             </div>
 
-            {/* Commune Select */}
+            {/* Commune — barre de recherche */}
             <div className="space-y-2">
-              <label className="text-sm font-semibold text-foreground/80 ml-1">Point de départ</label>
-              <div className="relative">
-                <select
-                  value={selectedCommune}
-                  onChange={(e) => setSelectedCommune(e.target.value)}
-                  disabled={!selectedDept || isLoadingCommunes}
-                  className="w-full appearance-none bg-secondary/50 border-2 border-transparent hover:border-border focus:border-primary focus:bg-white focus:ring-4 focus:ring-primary/10 rounded-xl px-4 py-3.5 text-foreground font-medium transition-all outline-none disabled:opacity-50 cursor-pointer"
-                >
-                  <option value="">Sélectionnez une commune...</option>
-                  {communesData?.communes.map((c, i) => (
-                    <option key={`${c.codePostal}-${i}`} value={c.nom}>{c.nom} ({c.codePostal})</option>
-                  ))}
-                </select>
-                {isLoadingCommunes ? (
-                  <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-primary animate-spin" />
-                ) : (
-                  <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground pointer-events-none" />
+              <label className="text-sm font-semibold text-foreground/80 ml-1">
+                Point de départ
+                {communesData && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    ({communesData.communes.length} communes)
+                  </span>
                 )}
-              </div>
+              </label>
+              <CommuneSearch
+                communes={communesData?.communes ?? []}
+                value={selectedCommune}
+                onChange={setSelectedCommune}
+                disabled={!selectedDept}
+                isLoading={isLoadingCommunes}
+              />
             </div>
           </div>
 
           <hr className="border-border/50" />
 
-          {/* Section 2: Parameters */}
+          {/* Paramètres du parcours */}
           <div className="flex flex-col gap-6">
             <h2 className="text-lg font-display font-semibold text-foreground flex items-center gap-2">
               <SettingsIcon className="w-5 h-5 text-primary" />
@@ -184,7 +411,12 @@ export default function RouteGenerator() {
                 max="35"
                 value={villageCount}
                 onChange={(e) => setVillageCount(parseInt(e.target.value))}
+                className="w-full accent-primary"
               />
+              <div className="flex justify-between text-xs text-muted-foreground px-1">
+                <span>2</span>
+                <span>35</span>
+              </div>
             </div>
 
             {/* Mode Toggle */}
@@ -195,8 +427,8 @@ export default function RouteGenerator() {
                   onClick={() => setMode('logical')}
                   className={cn(
                     "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                    mode === 'logical' 
-                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5" 
+                    mode === 'logical'
+                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -206,8 +438,8 @@ export default function RouteGenerator() {
                   onClick={() => setMode('random')}
                   className={cn(
                     "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                    mode === 'random' 
-                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5" 
+                    mode === 'random'
+                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
                       : "text-muted-foreground hover:text-foreground"
                   )}
                 >
@@ -216,20 +448,18 @@ export default function RouteGenerator() {
               </div>
             </div>
 
-            {/* Error Message */}
+            {/* Error */}
             {error && (
               <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm font-medium flex items-start gap-3">
-                <div className="mt-0.5 font-bold">!</div>
-                <div>
-                  Erreur lors de la génération. {(error as any)?.message || 'Veuillez réessayer.'}
-                </div>
+                <div className="mt-0.5 font-bold shrink-0">!</div>
+                <div>Erreur lors de la génération. {(error as any)?.message || 'Veuillez réessayer.'}</div>
               </div>
             )}
 
-            {/* Submit Button */}
+            {/* Generate Button */}
             <button
               onClick={handleGenerate}
-              disabled={!selectedCommune || isGenerating}
+              disabled={!canGenerate}
               className="w-full mt-2 group relative overflow-hidden px-6 py-4 rounded-xl font-bold text-white shadow-lg shadow-primary/25 bg-gradient-to-r from-primary to-primary/80 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-300"
             >
               <div className="relative z-10 flex items-center justify-center gap-2">
@@ -248,10 +478,10 @@ export default function RouteGenerator() {
             </button>
           </div>
 
-          {/* Section 3: Results (Animated) */}
+          {/* Results */}
           <AnimatePresence>
             {routeData && !isGenerating && (
-              <motion.div 
+              <motion.div
                 initial={{ opacity: 0, height: 0, y: 20 }}
                 animate={{ opacity: 1, height: 'auto', y: 0 }}
                 exit={{ opacity: 0, height: 0, y: -20 }}
@@ -272,9 +502,7 @@ export default function RouteGenerator() {
                     </div>
                     <div>
                       <div className="text-xs text-muted-foreground font-semibold uppercase tracking-wider mb-1">ÉTAPES</div>
-                      <div className="text-2xl font-bold text-foreground">
-                        {routeData.villages.length}
-                      </div>
+                      <div className="text-2xl font-bold text-foreground">{routeData.villages.length}</div>
                     </div>
                   </div>
                 </div>
@@ -283,15 +511,15 @@ export default function RouteGenerator() {
                   <h4 className="font-display font-bold text-foreground mb-1">Itinéraire détaillé</h4>
                   <div className="space-y-3 relative before:absolute before:inset-y-4 before:left-4 before:-ml-[1px] before:w-[2px] before:bg-border/50 before:z-0">
                     {routeData.villages.map((v, i) => (
-                      <motion.div 
+                      <motion.div
                         initial={{ opacity: 0, x: -10 }}
                         animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: i * 0.05 + 0.2 }}
-                        key={`${v.postalCode}-${i}`} 
+                        transition={{ delay: i * 0.04 + 0.1 }}
+                        key={`${v.postalCode}-${i}`}
                         className="relative z-10 flex items-center gap-4 group"
                       >
                         <div className={cn(
-                          "w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shadow-md border-2 transition-transform group-hover:scale-110",
+                          "w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-xs font-bold shadow-md border-2 transition-transform group-hover:scale-110",
                           i === 0 ? "bg-primary text-white border-primary-foreground" :
                           i === routeData.villages.length - 1 ? "bg-accent text-white border-accent-foreground" :
                           "bg-card text-foreground border-border"
@@ -303,12 +531,12 @@ export default function RouteGenerator() {
                             <span className="font-bold text-foreground font-display">{v.name}</span>
                             <span className="text-xs font-medium px-2 py-1 bg-secondary rounded-md text-muted-foreground">{v.postalCode}</span>
                           </div>
-                          {i < routeData.villages.length - 1 && (
-                            <div className="absolute right-8 -bottom-3 text-muted-foreground/40 hidden lg:block">
-                              <ArrowRight className="w-4 h-4 rotate-90" />
-                            </div>
-                          )}
                         </div>
+                        {i < routeData.villages.length - 1 && (
+                          <div className="absolute right-8 -bottom-3 text-muted-foreground/40 hidden lg:block">
+                            <ArrowRight className="w-4 h-4 rotate-90" />
+                          </div>
+                        )}
                       </motion.div>
                     ))}
                   </div>
@@ -316,18 +544,18 @@ export default function RouteGenerator() {
               </motion.div>
             )}
           </AnimatePresence>
+
         </div>
       </aside>
 
-      {/* Main Map Area */}
+      {/* ── Map ── */}
       <main className="flex-1 relative bg-slate-100 z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
         {routeData ? (
           <MapPanel villages={routeData.villages} />
         ) : (
-          <div className="h-full w-full flex flex-col items-center justify-center p-8 bg-[url('https://www.transparenttextures.com/patterns/cubes.png')] bg-repeat text-center relative">
-            <div className="absolute inset-0 bg-gradient-to-br from-slate-50/90 to-slate-100/95 backdrop-blur-[2px]"></div>
-            
-            <motion.div 
+          <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center relative bg-gradient-to-br from-slate-50 to-slate-100">
+            <div className="absolute inset-0 bg-gradient-to-br from-slate-50/90 to-slate-100/95 backdrop-blur-[2px]" />
+            <motion.div
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.5 }}
@@ -353,18 +581,7 @@ export default function RouteGenerator() {
 
 function SettingsIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
-    <svg
-      {...props}
-      xmlns="http://www.w3.org/2000/svg"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
+    <svg {...props} xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
       <circle cx="12" cy="12" r="3" />
     </svg>
