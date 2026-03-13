@@ -18,7 +18,7 @@ import {
   useGetCommunes,
   useGenerateRoute,
 } from '@workspace/api-client-react';
-import { MapPanel } from '@/components/MapPanel';
+import { MapPanel, type SelectedMapCommune } from '@/components/MapPanel';
 import { cn } from '@/lib/utils';
 import type { GenerateRouteRequestMode, Commune } from '@workspace/api-client-react/src/generated/api.schemas';
 
@@ -260,6 +260,10 @@ export default function RouteGenerator() {
   const [selectedCommune, setSelectedCommune] = useState<string>('');
   const [villageCount, setVillageCount] = useState<number>(10);
   const [mode, setMode] = useState<GenerateRouteRequestMode>('logical');
+  const [fromMap, setFromMap] = useState(false);
+  const [pendingCommune, setPendingCommune] = useState<SelectedMapCommune | null>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const generateBtnRef = useRef<HTMLButtonElement>(null);
 
   const { data: regionsData, isLoading: isLoadingRegions } = useGetRegions();
 
@@ -275,6 +279,34 @@ export default function RouteGenerator() {
 
   const { mutate: generateRoute, data: routeData, isPending: isGenerating, error } = useGenerateRoute();
 
+  // Apply pending commune once its department data loads
+  useEffect(() => {
+    if (pendingCommune && communesData) {
+      const found = communesData.communes.find(c => c.nom === pendingCommune.nom);
+      if (found) {
+        setSelectedCommune(found.nom);
+        setPendingCommune(null);
+        // Scroll sidebar to generate button
+        setTimeout(() => {
+          generateBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 300);
+      }
+    }
+  }, [communesData, pendingCommune]);
+
+  // Handle commune selected from map search bar
+  const handleMapCommuneSelect = useCallback((commune: SelectedMapCommune) => {
+    setFromMap(true);
+    setSelectedRegion(commune.region);
+    setSelectedDept(commune.departement);
+    setSelectedCommune('');
+    setPendingCommune(commune);
+    // Scroll sidebar into view on mobile
+    setTimeout(() => {
+      sidebarRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }, 100);
+  }, []);
+
   const handleGenerate = () => {
     if (!selectedCommune || !selectedDept) return;
     generateRoute({
@@ -286,20 +318,23 @@ export default function RouteGenerator() {
     setSelectedRegion(e.target.value);
     setSelectedDept('');
     setSelectedCommune('');
+    setFromMap(false);
   };
 
   const handleDeptChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setSelectedDept(e.target.value);
     setSelectedCommune('');
+    setFromMap(false);
   };
 
   const canGenerate = !!selectedCommune && !isGenerating;
+  const isLoadingFromMap = !!pendingCommune;
 
   return (
     <div className="flex flex-col lg:flex-row h-screen w-full overflow-hidden bg-background">
 
       {/* ── Sidebar ── */}
-      <aside className="w-full lg:w-[420px] xl:w-[480px] shrink-0 border-r border-border/60 bg-white/90 backdrop-blur-2xl shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)] z-20 flex flex-col h-[50vh] lg:h-screen overflow-y-auto">
+      <aside ref={sidebarRef} className="w-full lg:w-[420px] xl:w-[480px] shrink-0 border-r border-border/60 bg-white/90 backdrop-blur-2xl shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)] z-20 flex flex-col h-[50vh] lg:h-screen overflow-y-auto">
 
         {/* Header */}
         <div className="p-6 lg:p-8 border-b border-border/50 bg-white/50 sticky top-0 z-10 backdrop-blur-md">
@@ -315,6 +350,37 @@ export default function RouteGenerator() {
         </div>
 
         <div className="p-6 lg:p-8 flex flex-col gap-8">
+
+          {/* Bannière "depuis la carte" */}
+          <AnimatePresence>
+            {fromMap && (
+              <motion.div
+                initial={{ opacity: 0, height: 0, y: -8 }}
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.25 }}
+                className="flex items-center gap-3 bg-primary/8 border border-primary/20 rounded-xl px-4 py-3"
+              >
+                <MapPin className="w-4 h-4 text-primary shrink-0" />
+                <div className="flex-1">
+                  <p className="text-sm font-semibold text-primary">
+                    {isLoadingFromMap ? 'Chargement de la commune...' : selectedCommune
+                      ? `${selectedCommune} sélectionné`
+                      : 'Commune sélectionnée depuis la carte'}
+                  </p>
+                  {isLoadingFromMap && (
+                    <p className="text-xs text-primary/60 mt-0.5">Récupération des données du département</p>
+                  )}
+                </div>
+                {isLoadingFromMap
+                  ? <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
+                  : <button onClick={() => setFromMap(false)} className="text-primary/50 hover:text-primary transition-colors">
+                      <X className="w-4 h-4" />
+                    </button>
+                }
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Zone de recherche */}
           <div className="flex flex-col gap-5">
@@ -457,6 +523,7 @@ export default function RouteGenerator() {
 
             {/* Generate Button */}
             <button
+              ref={generateBtnRef}
               onClick={handleGenerate}
               disabled={!canGenerate}
               className="w-full mt-2 group relative overflow-hidden px-6 py-4 rounded-xl font-bold text-white shadow-lg shadow-primary/25 bg-gradient-to-r from-primary to-primary/80 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-300"
@@ -549,7 +616,7 @@ export default function RouteGenerator() {
 
       {/* ── Map — toujours visible ── */}
       <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
-        <MapPanel villages={routeData?.villages} />
+        <MapPanel villages={routeData?.villages} onCommuneSelect={handleMapCommuneSelect} />
       </main>
 
     </div>

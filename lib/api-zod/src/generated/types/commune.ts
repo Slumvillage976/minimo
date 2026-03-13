@@ -10,6 +10,7 @@ export interface Commune {
   nom: string;
   codePostal: string;
   departement: string;
+  region?: string;
   lat: number;
   lng: number;
 }

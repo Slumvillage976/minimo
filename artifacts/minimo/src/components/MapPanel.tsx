@@ -4,11 +4,21 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { VillageStop } from '@workspace/api-client-react/src/generated/api.schemas';
 import { useSearchCommunes } from '@workspace/api-client-react';
-import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin } from 'lucide-react';
+import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+export interface SelectedMapCommune {
+  nom: string;
+  codePostal: string;
+  departement: string;
+  region: string;
+  lat: number;
+  lng: number;
+}
 
 interface MapPanelProps {
   villages?: VillageStop[];
+  onCommuneSelect?: (commune: SelectedMapCommune) => void;
 }
 
 // ── Auto-fit bounds ──────────────────────────────────────────────────────────
@@ -27,11 +37,10 @@ function MapBoundsManager({ villages }: { villages: VillageStop[] }) {
   return null;
 }
 
-// ── Map zoom controls ────────────────────────────────────────────────────────
+// ── Zoom controls ────────────────────────────────────────────────────────────
 
 function ZoomControls({ villages }: { villages?: VillageStop[] }) {
   const map = useMap();
-
   const fitAll = useCallback(() => {
     if (!villages || villages.length === 0) return;
     if (villages.length === 1) {
@@ -62,19 +71,23 @@ function ZoomControls({ villages }: { villages?: VillageStop[] }) {
   );
 }
 
-// ── Map search bar (fly-to) ──────────────────────────────────────────────────
+// ── Map search + commune selector ────────────────────────────────────────────
 
-function MapSearchBarInner() {
+interface MapSearchBarProps {
+  onCommuneSelect?: (commune: SelectedMapCommune) => void;
+}
+
+function MapSearchBarInner({ onCommuneSelect }: MapSearchBarProps) {
   const map = useMap();
   const [query, setQuery] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
   const [open, setOpen] = useState(false);
   const [highlighted, setHighlighted] = useState(0);
+  const [selected, setSelected] = useState<SelectedMapCommune | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
-  // Debounce input
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(query.trim()), 280);
     return () => clearTimeout(t);
@@ -87,7 +100,6 @@ function MapSearchBarInner() {
 
   const results = data?.communes ?? [];
 
-  // Close on outside click
   useEffect(() => {
     function handleClick(e: MouseEvent) {
       if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
@@ -106,51 +118,82 @@ function MapSearchBarInner() {
     item?.scrollIntoView({ block: 'nearest' });
   }, [highlighted]);
 
-  const flyTo = useCallback((lat: number, lng: number) => {
-    map.flyTo([lat, lng], 14, { animate: true, duration: 1.0 });
+  const handleSelect = useCallback((commune: typeof results[0]) => {
+    const mapped: SelectedMapCommune = {
+      nom: commune.nom,
+      codePostal: commune.codePostal,
+      departement: commune.departement,
+      region: commune.region ?? '',
+      lat: commune.lat,
+      lng: commune.lng,
+    };
+    map.flyTo([commune.lat, commune.lng], 13, { animate: true, duration: 1.0 });
+    setSelected(mapped);
     setOpen(false);
     setQuery('');
-  }, [map]);
+    onCommuneSelect?.(mapped);
+  }, [map, onCommuneSelect]);
+
+  const clearSelected = () => {
+    setSelected(null);
+    setQuery('');
+    setTimeout(() => inputRef.current?.focus(), 50);
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); setHighlighted(h => Math.min(h + 1, results.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlighted(h => Math.max(h - 1, 0)); }
-    else if (e.key === 'Enter' && results[highlighted]) {
-      flyTo(results[highlighted].lat, results[highlighted].lng);
-    }
+    else if (e.key === 'Enter' && results[highlighted]) handleSelect(results[highlighted]);
     else if (e.key === 'Escape') { setOpen(false); setQuery(''); }
   };
 
   return (
-    <div ref={wrapperRef} className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] w-[360px] max-w-[90vw]">
-      {/* Input bar */}
-      <div className={cn(
-        "flex items-center gap-2 bg-white rounded-xl shadow-lg border-2 transition-all px-3.5 py-2.5",
-        open && query.length >= 2 ? "border-primary/50 shadow-primary/10" : "border-transparent"
-      )}>
-        {isFetching
-          ? <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
-          : <Search className="w-4 h-4 text-gray-400 shrink-0" />
-        }
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          placeholder="Rechercher une commune sur la carte..."
-          onChange={e => { setQuery(e.target.value); setOpen(true); }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={handleKeyDown}
-          className="flex-1 bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none font-medium"
-        />
-        {query && (
-          <button onClick={() => { setQuery(''); setOpen(false); inputRef.current?.focus(); }}
-            className="text-gray-400 hover:text-gray-600 transition-colors">
+    <div ref={wrapperRef} className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] w-[380px] max-w-[calc(100vw-160px)]">
+      {/* Selected badge */}
+      {selected && !open ? (
+        <div className="flex items-center gap-2 bg-white rounded-xl shadow-lg border-2 border-primary/40 px-3.5 py-2.5">
+          <div className="w-6 h-6 rounded-full bg-primary flex items-center justify-center shrink-0">
+            <MapPin className="w-3.5 h-3.5 text-white" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-gray-900 text-sm truncate">{selected.nom}</div>
+            <div className="text-xs text-gray-400">{selected.codePostal} · Dépt. {selected.departement}</div>
+          </div>
+          <button onClick={clearSelected}
+            className="text-gray-400 hover:text-gray-600 transition-colors shrink-0">
             <X className="w-4 h-4" />
           </button>
-        )}
-      </div>
+        </div>
+      ) : (
+        /* Search input */
+        <div className={cn(
+          "flex items-center gap-2 bg-white rounded-xl shadow-lg border-2 transition-all px-3.5 py-2.5",
+          open && query.length >= 2 ? "border-primary/50" : "border-transparent"
+        )}>
+          {isFetching
+            ? <Loader2 className="w-4 h-4 text-primary animate-spin shrink-0" />
+            : <Search className="w-4 h-4 text-gray-400 shrink-0" />
+          }
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            placeholder="Rechercher une commune sur la carte..."
+            onChange={e => { setQuery(e.target.value); setOpen(true); }}
+            onFocus={() => setOpen(true)}
+            onKeyDown={handleKeyDown}
+            className="flex-1 bg-transparent text-sm text-gray-800 placeholder:text-gray-400 outline-none font-medium"
+          />
+          {query && (
+            <button onClick={() => { setQuery(''); setOpen(false); }}
+              className="text-gray-400 hover:text-gray-600 transition-colors">
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
 
-      {/* Dropdown */}
+      {/* Dropdown results */}
       {open && query.length >= 2 && (
         <div className="mt-1.5 bg-white rounded-xl shadow-xl border border-gray-100 overflow-hidden">
           {results.length === 0 && !isFetching ? (
@@ -164,7 +207,7 @@ function MapSearchBarInner() {
                 <li
                   key={`${c.codePostal}-${i}`}
                   onMouseEnter={() => setHighlighted(i)}
-                  onMouseDown={e => { e.preventDefault(); flyTo(c.lat, c.lng); }}
+                  onMouseDown={e => { e.preventDefault(); handleSelect(c); }}
                   className={cn(
                     "flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors text-sm",
                     i === highlighted ? "bg-primary/8 text-primary" : "text-gray-700 hover:bg-gray-50"
@@ -181,6 +224,12 @@ function MapSearchBarInner() {
               ))}
             </ul>
           )}
+          {results.length > 0 && (
+            <div className="px-3 py-2 border-t border-gray-100 bg-primary/5 flex items-center gap-2 text-xs text-primary font-medium">
+              <ArrowLeft className="w-3 h-3" />
+              Cliquez pour centrer et sélectionner comme point de départ
+            </div>
+          )}
           {isFetching && (
             <div className="px-4 py-3 flex items-center gap-2 text-xs text-gray-400 border-t border-gray-100">
               <Loader2 className="w-3 h-3 animate-spin" /> Recherche en cours...
@@ -194,18 +243,12 @@ function MapSearchBarInner() {
 
 // ── Village info panel ───────────────────────────────────────────────────────
 
-interface VillageInfoProps {
-  village: VillageStop;
-  total: number;
-  onClose: () => void;
-}
-
-function VillageInfoPanel({ village, total, onClose }: VillageInfoProps) {
+function VillageInfoPanel({ village, total, onClose }: { village: VillageStop; total: number; onClose: () => void }) {
   const isStart = village.order === 1;
   const isEnd = village.order === total;
 
   return (
-    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[280px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden pointer-events-auto">
+    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[280px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
       <div className={`h-1 w-full ${isStart ? 'bg-primary' : isEnd ? 'bg-sky-500' : 'bg-gray-200'}`} />
       <div className="p-4">
         <div className="flex items-start justify-between gap-3">
@@ -241,11 +284,10 @@ function VillageInfoPanel({ village, total, onClose }: VillageInfoProps) {
   );
 }
 
-// ── Main map panel ───────────────────────────────────────────────────────────
+// ── Main panel ───────────────────────────────────────────────────────────────
 
-export function MapPanel({ villages }: MapPanelProps) {
+export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
-  // Centre sur la France métropolitaine
   const defaultCenter: [number, number] = [46.5, 2.5];
 
   const polylinePositions = useMemo(
@@ -259,12 +301,10 @@ export function MapPanel({ villages }: MapPanelProps) {
     const isStart = village.order === 1;
     const isEnd = villages ? village.order === villages.length : false;
     const size = isSelected ? 42 : (isStart || isEnd) ? 36 : 30;
-
     let bg: string, text: string, border: string;
     if (isStart) { bg = '#16a34a'; text = '#fff'; border = '#fff'; }
     else if (isEnd) { bg = '#0ea5e9'; text = '#fff'; border = '#fff'; }
     else { bg = isSelected ? '#16a34a' : '#fff'; text = isSelected ? '#fff' : '#374151'; border = isSelected ? '#16a34a' : '#d1d5db'; }
-
     const label = isStart ? '⚑' : isEnd ? '★' : String(village.order);
 
     return L.divIcon({
@@ -305,10 +345,7 @@ export function MapPanel({ villages }: MapPanelProps) {
           url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
         />
 
-        {/* Search bar — always visible */}
-        <MapSearchBarInner />
-
-        {/* Zoom + fit controls */}
+        <MapSearchBarInner onCommuneSelect={onCommuneSelect} />
         <ZoomControls villages={villages} />
 
         {villages && villages.length > 0 && (
@@ -334,7 +371,6 @@ export function MapPanel({ villages }: MapPanelProps) {
         )}
       </MapContainer>
 
-      {/* Village info panel */}
       {selectedVillage && villages && (
         <VillageInfoPanel
           village={selectedVillage}
@@ -343,23 +379,18 @@ export function MapPanel({ villages }: MapPanelProps) {
         />
       )}
 
-      {/* Tap hint when route is shown */}
       {villages && villages.length > 0 && !selectedVillage && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[999] bg-black/45 text-white text-xs px-3 py-1.5 rounded-full backdrop-blur-sm pointer-events-none select-none">
           Cliquez sur un village pour voir les détails
         </div>
       )}
 
-      {/* Empty state overlay (no route yet) */}
       {(!villages || villages.length === 0) && (
-        <div className="absolute inset-0 z-[500] flex items-center justify-center pointer-events-none">
-          <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 px-8 py-6 text-center max-w-xs pointer-events-auto">
-            <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-primary/8 flex items-center justify-center">
-              <MapPin className="w-7 h-7 text-primary/60" />
-            </div>
-            <p className="font-bold text-gray-800 text-base mb-1">Générez un parcours</p>
-            <p className="text-gray-400 text-xs leading-relaxed">
-              Sélectionnez une région et un département dans le panneau, ou explorez la carte librement.
+        <div className="absolute inset-0 z-[500] flex items-end justify-center pb-10 pointer-events-none">
+          <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 px-6 py-4 text-center max-w-xs pointer-events-auto">
+            <p className="font-bold text-gray-700 text-sm">Cherchez une commune ci-dessus</p>
+            <p className="text-gray-400 text-xs mt-1 leading-relaxed">
+              ou configurez le parcours dans le panneau latéral
             </p>
           </div>
         </div>

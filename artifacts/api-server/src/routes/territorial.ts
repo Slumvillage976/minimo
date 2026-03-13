@@ -78,6 +78,7 @@ router.get("/search-communes", async (req, res): Promise<void> => {
       nom: communesTable.nom,
       codePostal: communesTable.codePostal,
       departement: communesTable.departement,
+      region: communesTable.region,
       lat: communesTable.lat,
       lng: communesTable.lng,
     })

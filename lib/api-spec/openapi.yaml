@@ -199,6 +199,8 @@ components:
           type: string
         departement:
           type: string
+        region:
+          type: string
         lat:
           type: number
         lng:
