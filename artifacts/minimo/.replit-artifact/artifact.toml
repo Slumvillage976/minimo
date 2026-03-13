@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Minimo"
+version = "1.0.0"
+id = "artifacts/minimo"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+localPort = 26114
+name = "web"
+paths = ["/"]
+
+[services.development]
+run = "pnpm --filter @workspace/minimo run dev"
+
+[services.env]
+PORT = "26114"
+BASE_PATH = "/"
+
+[services.production]
+build = ["pnpm", "--filter", "@workspace/minimo", "run", "build"]
+publicDir = "artifacts/minimo/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"

@@ -1,0 +1,90 @@
+import { Router, type IRouter } from "express";
+import { db, communesTable } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { GenerateRouteBody, GenerateRouteResponse } from "@workspace/api-zod";
+import {
+  generateLogicalRoute,
+  generateRandomRoute,
+  calculateTotalDistance,
+  type Village,
+} from "../lib/routeGenerator.js";
+
+const router: IRouter = Router();
+
+router.post("/generate-route", async (req, res): Promise<void> => {
+  const body = GenerateRouteBody.safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: "invalid_params", message: body.error.message });
+    return;
+  }
+
+  const { startCommune, departement, villageCount, mode } = body.data;
+
+  const allCommunes = await db
+    .select({
+      nom: communesTable.nom,
+      codePostal: communesTable.codePostal,
+      lat: communesTable.lat,
+      lng: communesTable.lng,
+    })
+    .from(communesTable)
+    .where(eq(communesTable.departement, departement));
+
+  if (allCommunes.length === 0) {
+    res.status(400).json({ error: "no_communes", message: "Aucune commune trouvée pour ce département." });
+    return;
+  }
+
+  const startVillage = allCommunes.find(
+    (c) => c.nom.toLowerCase() === startCommune.toLowerCase()
+  );
+
+  if (!startVillage) {
+    res.status(400).json({ error: "start_not_found", message: `Commune de départ "${startCommune}" introuvable.` });
+    return;
+  }
+
+  const startVillageFormatted: Village = {
+    name: startVillage.nom,
+    postalCode: startVillage.codePostal,
+    lat: startVillage.lat,
+    lng: startVillage.lng,
+  };
+
+  const candidates: Village[] = allCommunes.map((c) => ({
+    name: c.nom,
+    postalCode: c.codePostal,
+    lat: c.lat,
+    lng: c.lng,
+  }));
+
+  const actualCount = Math.min(villageCount, allCommunes.length);
+
+  let route: Village[];
+  if (mode === "logical") {
+    route = generateLogicalRoute(startVillageFormatted, candidates, actualCount);
+  } else {
+    route = generateRandomRoute(startVillageFormatted, candidates, actualCount);
+  }
+
+  const totalDistance = calculateTotalDistance(route);
+
+  const villages = route.map((v, i) => ({
+    name: v.name,
+    postalCode: v.postalCode,
+    lat: v.lat,
+    lng: v.lng,
+    order: i + 1,
+  }));
+
+  const response = GenerateRouteResponse.parse({
+    villages,
+    totalDistance,
+    departement,
+    mode,
+  });
+
+  res.json(response);
+});
+
+export default router;

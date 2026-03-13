@@ -1,15 +1,18 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Minimo - API de planification logistique territoriale
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: territorial
+    description: Territorial data operations
+  - name: routes
+    description: Route generation operations
 paths:
   /healthz:
     get:
@@ -24,6 +27,87 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /regions:
+    get:
+      operationId: getRegions
+      tags: [territorial]
+      summary: Get all regions
+      description: Returns list of all French regions
+      responses:
+        "200":
+          description: List of regions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegionsResponse"
+
+  /departements:
+    get:
+      operationId: getDepartements
+      tags: [territorial]
+      summary: Get departments by region
+      description: Returns list of departments for a given region
+      parameters:
+        - name: region
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of departments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DepartementsResponse"
+
+  /communes:
+    get:
+      operationId: getCommunes
+      tags: [territorial]
+      summary: Get communes by department
+      description: Returns list of communes and postal codes for a given department
+      parameters:
+        - name: departement
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: List of communes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommunesResponse"
+
+  /generate-route:
+    post:
+      operationId: generateRoute
+      tags: [routes]
+      summary: Generate a route between villages
+      description: Generates an optimized tour between villages starting from a given commune
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateRouteRequest"
+      responses:
+        "200":
+          description: Generated route
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateRouteResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +118,152 @@ components:
       required:
         - status
 
+    Region:
+      type: object
+      properties:
+        nom:
+          type: string
+        code:
+          type: string
+      required:
+        - nom
+        - code
+
+    RegionsResponse:
+      type: object
+      properties:
+        regions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Region"
+      required:
+        - regions
+
+    Departement:
+      type: object
+      properties:
+        nom:
+          type: string
+        code:
+          type: string
+        region:
+          type: string
+      required:
+        - nom
+        - code
+        - region
+
+    DepartementsResponse:
+      type: object
+      properties:
+        departements:
+          type: array
+          items:
+            $ref: "#/components/schemas/Departement"
+      required:
+        - departements
+
+    Commune:
+      type: object
+      properties:
+        nom:
+          type: string
+        codePostal:
+          type: string
+        departement:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+      required:
+        - nom
+        - codePostal
+        - departement
+        - lat
+        - lng
+
+    CommunesResponse:
+      type: object
+      properties:
+        communes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Commune"
+      required:
+        - communes
+
+    GenerateRouteRequest:
+      type: object
+      properties:
+        startCommune:
+          type: string
+          description: Name of the starting commune
+        departement:
+          type: string
+          description: Department code
+        villageCount:
+          type: integer
+          minimum: 2
+          maximum: 35
+          description: Number of villages in the tour
+        mode:
+          type: string
+          enum: [logical, random]
+          description: Route generation mode
+      required:
+        - startCommune
+        - departement
+        - villageCount
+        - mode
+
+    VillageStop:
+      type: object
+      properties:
+        name:
+          type: string
+        postalCode:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+        order:
+          type: integer
+      required:
+        - name
+        - postalCode
+        - lat
+        - lng
+        - order
+
+    GenerateRouteResponse:
+      type: object
+      properties:
+        villages:
+          type: array
+          items:
+            $ref: "#/components/schemas/VillageStop"
+        totalDistance:
+          type: number
+          description: Total distance in kilometers
+        departement:
+          type: string
+        mode:
+          type: string
+      required:
+        - villages
+        - totalDistance
+        - departement
+        - mode
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+      required:
+        - error
+        - message

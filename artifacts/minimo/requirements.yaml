@@ -1,0 +1,11 @@
+packages:
+  "leaflet": "Core map library"
+  "react-leaflet": "React bindings for Leaflet maps"
+  "@types/leaflet": "Types for leaflet"
+  "framer-motion": "For smooth list animations and layout transitions"
+  "clsx": "Utility for constructing className strings conditionally"
+  "tailwind-merge": "Utility for merging tailwind classes without style conflicts"
+
+notes:
+  - Using react-leaflet for the map integration with custom divIcons to prevent default marker image loading issues.
+  - The map defaults to the CartoDB Voyager tileset for a clean, modern look that matches the aesthetic.
