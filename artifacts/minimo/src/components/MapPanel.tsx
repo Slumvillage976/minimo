@@ -245,7 +245,8 @@ function VillageInfoPanel({ village, total, onClose }: VillageInfoProps) {
 
 export function MapPanel({ villages }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
-  const defaultCenter: [number, number] = [46.603354, 1.888334];
+  // Centre sur la France métropolitaine
+  const defaultCenter: [number, number] = [46.5, 2.5];
 
   const polylinePositions = useMemo(
     () => villages?.map((v) => [v.lat, v.lng] as [number, number]) ?? [],
@@ -289,6 +290,10 @@ export function MapPanel({ villages }: MapPanelProps) {
       <MapContainer
         center={defaultCenter}
         zoom={6}
+        minZoom={5}
+        maxZoom={18}
+        maxBounds={[[41.0, -6.0], [51.5, 10.0]]}
+        maxBoundsViscosity={0.9}
         className="w-full h-full"
         zoomControl={false}
         scrollWheelZoom={true}
