@@ -8,6 +8,10 @@
 
 export * from "./commune";
 export * from "./communesResponse";
+export * from "./correctedStop";
+export * from "./correctedStopStatus";
+export * from "./correctTourRequest";
+export * from "./correctTourResponse";
 export * from "./departement";
 export * from "./departementsResponse";
 export * from "./errorResponse";

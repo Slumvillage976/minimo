@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { VillageStop } from '@workspace/api-client-react/src/generated/api.schemas';
+import type { VillageStop, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 import { useSearchCommunes } from '@workspace/api-client-react';
 import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -18,6 +18,7 @@ export interface SelectedMapCommune {
 
 interface MapPanelProps {
   villages?: VillageStop[];
+  correctedStops?: CorrectedStop[];
   onCommuneSelect?: (commune: SelectedMapCommune) => void;
 }
 
@@ -34,6 +35,20 @@ function MapBoundsManager({ villages }: { villages: VillageStop[] }) {
     const bounds = L.latLngBounds(villages.map((v) => [v.lat, v.lng]));
     map.fitBounds(bounds, { padding: [60, 60], animate: true, duration: 1.2 });
   }, [villages, map]);
+  return null;
+}
+
+function MapBoundsManagerGeneric({ points }: { points: { lat: number; lng: number }[] }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!points || points.length === 0) return;
+    if (points.length === 1) {
+      map.setView([points[0].lat, points[0].lng], 13, { animate: true, duration: 1.2 });
+      return;
+    }
+    const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng]));
+    map.fitBounds(bounds, { padding: [60, 60], animate: true, duration: 1.2 });
+  }, [points, map]);
   return null;
 }
 
@@ -286,7 +301,32 @@ function VillageInfoPanel({ village, total, onClose }: { village: VillageStop; t
 
 // ── Main panel ───────────────────────────────────────────────────────────────
 
-export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
+// ── Corrected stop marker icon ───────────────────────────────────────────────
+function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolean) {
+  const size = isFirst || isLast ? 34 : 28;
+  let bg: string, border: string, text: string;
+  if (stop.status === 'matched') { bg = '#16a34a'; border = '#fff'; text = '#fff'; }
+  else if (stop.status === 'fuzzy') { bg = '#f59e0b'; border = '#fff'; text = '#fff'; }
+  else { bg = '#9ca3af'; border = '#fff'; text = '#fff'; }
+  const label = isFirst ? '⚑' : isLast ? '★' : String(stop.order);
+  return L.divIcon({
+    className: '',
+    html: `<div style="
+      width:${size}px; height:${size}px;
+      background:${bg}; color:${text};
+      border:2px solid ${border};
+      border-radius:50%;
+      display:flex; align-items:center; justify-content:center;
+      font-weight:700; font-size:11px;
+      box-shadow:0 2px 6px rgba(0,0,0,0.22);
+      cursor:pointer;
+    ">${label}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
+}
+
+export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
 
@@ -295,7 +335,12 @@ export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
     [villages]
   );
 
-  useEffect(() => { setSelectedVillage(null); }, [villages]);
+  const correctedPositions = useMemo(
+    () => correctedStops?.map((s) => [s.lat, s.lng] as [number, number]) ?? [],
+    [correctedStops]
+  );
+
+  useEffect(() => { setSelectedVillage(null); }, [villages, correctedStops]);
 
   const createMarkerIcon = useCallback((village: VillageStop, isSelected: boolean) => {
     const isStart = village.order === 1;
@@ -348,6 +393,7 @@ export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
         <MapSearchBarInner onCommuneSelect={onCommuneSelect} />
         <ZoomControls villages={villages} />
 
+        {/* Normal generated route */}
         {villages && villages.length > 0 && (
           <>
             <Polyline
@@ -369,6 +415,24 @@ export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
             <MapBoundsManager villages={villages} />
           </>
         )}
+
+        {/* Corrected tour stops */}
+        {correctedStops && correctedStops.length > 0 && (
+          <>
+            <Polyline
+              positions={correctedPositions}
+              pathOptions={{ color: '#7c3aed', weight: 3, opacity: 0.6, dashArray: '8 6', lineJoin: 'round', lineCap: 'round' }}
+            />
+            {correctedStops.map((stop, i) => (
+              <Marker
+                key={`corrected-${stop.postalCode}-${i}`}
+                position={[stop.lat, stop.lng]}
+                icon={makeCorrectedIcon(stop, i === 0, i === correctedStops.length - 1)}
+              />
+            ))}
+            <MapBoundsManagerGeneric points={correctedStops.map(s => ({ lat: s.lat, lng: s.lng }))} />
+          </>
+        )}
       </MapContainer>
 
       {selectedVillage && villages && (
@@ -385,7 +449,7 @@ export function MapPanel({ villages, onCommuneSelect }: MapPanelProps) {
         </div>
       )}
 
-      {(!villages || villages.length === 0) && (
+      {(!villages || villages.length === 0) && (!correctedStops || correctedStops.length === 0) && (
         <div className="absolute inset-0 z-[500] flex items-end justify-center pb-10 pointer-events-none">
           <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 px-6 py-4 text-center max-w-xs pointer-events-auto">
             <p className="font-bold text-gray-700 text-sm">Cherchez une commune ci-dessus</p>

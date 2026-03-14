@@ -18,6 +18,8 @@ import type {
 
 import type {
   CommunesResponse,
+  CorrectTourRequest,
+  CorrectTourResponse,
   DepartementsResponse,
   ErrorResponse,
   GenerateRouteRequest,
@@ -379,6 +381,93 @@ export function useGetCommunes<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * Parses a free-form list of communes (pasted text or file content), geocodes them, and returns an optimized route
+ * @summary AI-powered tour correction from raw text
+ */
+export const getCorrectTourUrl = () => {
+  return `/api/correct-tour`;
+};
+
+export const correctTour = async (
+  correctTourRequest: CorrectTourRequest,
+  options?: RequestInit,
+): Promise<CorrectTourResponse> => {
+  return customFetch<CorrectTourResponse>(getCorrectTourUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(correctTourRequest),
+  });
+};
+
+export const getCorrectTourMutationOptions = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof correctTour>>,
+    TError,
+    { data: BodyType<CorrectTourRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof correctTour>>,
+  TError,
+  { data: BodyType<CorrectTourRequest> },
+  TContext
+> => {
+  const mutationKey = ["correctTour"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof correctTour>>,
+    { data: BodyType<CorrectTourRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return correctTour(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CorrectTourMutationResult = NonNullable<
+  Awaited<ReturnType<typeof correctTour>>
+>;
+export type CorrectTourMutationBody = BodyType<CorrectTourRequest>;
+export type CorrectTourMutationError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary AI-powered tour correction from raw text
+ */
+export const useCorrectTour = <
+  TError = ErrorType<ErrorResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof correctTour>>,
+    TError,
+    { data: BodyType<CorrectTourRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof correctTour>>,
+  TError,
+  { data: BodyType<CorrectTourRequest> },
+  TContext
+> => {
+  return useMutation(getCorrectTourMutationOptions(options));
+};
 
 /**
  * Full-text search of communes by name or postal code (max 20 results)

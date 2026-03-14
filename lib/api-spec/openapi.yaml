@@ -82,6 +82,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/CommunesResponse"
 
+  /correct-tour:
+    post:
+      operationId: correctTour
+      tags: [routes]
+      summary: AI-powered tour correction from raw text
+      description: Parses a free-form list of communes (pasted text or file content), geocodes them, and returns an optimized route
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CorrectTourRequest"
+      responses:
+        "200":
+          description: Corrected and optimized tour
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CorrectTourResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /search-communes:
     get:
       operationId: searchCommunes
@@ -285,6 +311,66 @@ components:
         - totalDistance
         - departement
         - mode
+
+    CorrectTourRequest:
+      type: object
+      properties:
+        rawText:
+          type: string
+          description: Raw text containing a list of communes/stops to parse and optimize
+      required:
+        - rawText
+
+    CorrectedStop:
+      type: object
+      properties:
+        name:
+          type: string
+        postalCode:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+        order:
+          type: integer
+        status:
+          type: string
+          enum: [matched, fuzzy, unmatched]
+        originalInput:
+          type: string
+      required:
+        - name
+        - postalCode
+        - lat
+        - lng
+        - order
+        - status
+        - originalInput
+
+    CorrectTourResponse:
+      type: object
+      properties:
+        stops:
+          type: array
+          items:
+            $ref: "#/components/schemas/CorrectedStop"
+        totalDistance:
+          type: number
+        unmatched:
+          type: array
+          items:
+            type: string
+        parsedCount:
+          type: integer
+        matchedCount:
+          type: integer
+      required:
+        - stops
+        - totalDistance
+        - unmatched
+        - parsedCount
+        - matchedCount
 
     ErrorResponse:
       type: object

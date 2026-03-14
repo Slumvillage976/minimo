@@ -11,6 +11,7 @@ import {
   Search,
   X,
   MapPin,
+  Sparkles,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -19,8 +20,9 @@ import {
   useGenerateRoute,
 } from '@workspace/api-client-react';
 import { MapPanel, type SelectedMapCommune } from '@/components/MapPanel';
+import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
 import { cn } from '@/lib/utils';
-import type { GenerateRouteRequestMode, Commune } from '@workspace/api-client-react/src/generated/api.schemas';
+import type { GenerateRouteRequestMode, Commune, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 
 // ── Searchable Commune Picker ────────────────────────────────────────────────
 
@@ -262,6 +264,8 @@ export default function RouteGenerator() {
   const [mode, setMode] = useState<GenerateRouteRequestMode>('logical');
   const [fromMap, setFromMap] = useState(false);
   const [pendingCommune, setPendingCommune] = useState<SelectedMapCommune | null>(null);
+  const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct'>('generate');
+  const [correctedResult, setCorrectedResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const generateBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -337,18 +341,57 @@ export default function RouteGenerator() {
       <aside ref={sidebarRef} className="w-full lg:w-[420px] xl:w-[480px] shrink-0 border-r border-border/60 bg-white/90 backdrop-blur-2xl shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)] z-20 flex flex-col h-[50vh] lg:h-screen overflow-y-auto">
 
         {/* Header */}
-        <div className="p-6 lg:p-8 border-b border-border/50 bg-white/50 sticky top-0 z-10 backdrop-blur-md">
+        <div className="p-6 lg:p-8 pb-4 border-b border-border/50 bg-white/50 sticky top-0 z-10 backdrop-blur-md">
           <div className="flex items-center gap-3 mb-2">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center shadow-lg shadow-primary/20">
               <Route className="w-5 h-5 text-white" />
             </div>
             <h1 className="text-2xl font-bold font-display text-foreground">Minimo</h1>
           </div>
-          <p className="text-sm text-muted-foreground font-medium">
+          <p className="text-sm text-muted-foreground font-medium mb-4">
             Planification logistique territoriale intelligente.
           </p>
+          {/* Tab switcher */}
+          <div className="flex bg-secondary/70 p-1 rounded-xl border border-border/50">
+            <button
+              onClick={() => { setSidebarTab('generate'); setCorrectedResult(null); }}
+              className={cn(
+                "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                sidebarTab === 'generate'
+                  ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              Générer un parcours
+            </button>
+            <button
+              onClick={() => setSidebarTab('correct')}
+              className={cn(
+                "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                sidebarTab === 'correct'
+                  ? "bg-white text-violet-600 shadow-sm ring-1 ring-black/5"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Corriger une tournée
+            </button>
+          </div>
         </div>
 
+        {/* ── Onglet Corriger ── */}
+        {sidebarTab === 'correct' && (
+          <div className="p-6 lg:p-8">
+            <TourCorrectorPanel
+              result={correctedResult}
+              onResult={(r) => setCorrectedResult(r.stops.length > 0 ? r : null)}
+            />
+          </div>
+        )}
+
+        {/* ── Onglet Générer ── */}
+        {sidebarTab === 'generate' && (
         <div className="p-6 lg:p-8 flex flex-col gap-8">
 
           {/* Bannière "depuis la carte" */}
@@ -612,11 +655,17 @@ export default function RouteGenerator() {
           </AnimatePresence>
 
         </div>
+        )} {/* end sidebarTab === 'generate' */}
+
       </aside>
 
       {/* ── Map — toujours visible ── */}
       <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
-        <MapPanel villages={routeData?.villages} onCommuneSelect={handleMapCommuneSelect} />
+        <MapPanel
+          villages={routeData?.villages}
+          correctedStops={sidebarTab === 'correct' ? correctedResult?.stops : undefined}
+          onCommuneSelect={handleMapCommuneSelect}
+        />
       </main>
 
     </div>

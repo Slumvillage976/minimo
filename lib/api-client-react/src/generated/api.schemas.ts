@@ -83,6 +83,38 @@ export interface GenerateRouteResponse {
   mode: string;
 }
 
+export interface CorrectTourRequest {
+  /** Raw text containing a list of communes/stops to parse and optimize */
+  rawText: string;
+}
+
+export type CorrectedStopStatus =
+  (typeof CorrectedStopStatus)[keyof typeof CorrectedStopStatus];
+
+export const CorrectedStopStatus = {
+  matched: "matched",
+  fuzzy: "fuzzy",
+  unmatched: "unmatched",
+} as const;
+
+export interface CorrectedStop {
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+  order: number;
+  status: CorrectedStopStatus;
+  originalInput: string;
+}
+
+export interface CorrectTourResponse {
+  stops: CorrectedStop[];
+  totalDistance: number;
+  unmatched: string[];
+  parsedCount: number;
+  matchedCount: number;
+}
+
 export interface ErrorResponse {
   error: string;
   message: string;

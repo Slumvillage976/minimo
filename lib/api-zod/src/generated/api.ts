@@ -68,6 +68,36 @@ export const GetCommunesResponse = zod.object({
 });
 
 /**
+ * Parses a free-form list of communes (pasted text or file content), geocodes them, and returns an optimized route
+ * @summary AI-powered tour correction from raw text
+ */
+export const CorrectTourBody = zod.object({
+  rawText: zod
+    .string()
+    .describe(
+      "Raw text containing a list of communes\/stops to parse and optimize",
+    ),
+});
+
+export const CorrectTourResponse = zod.object({
+  stops: zod.array(
+    zod.object({
+      name: zod.string(),
+      postalCode: zod.string(),
+      lat: zod.number(),
+      lng: zod.number(),
+      order: zod.number(),
+      status: zod.enum(["matched", "fuzzy", "unmatched"]),
+      originalInput: zod.string(),
+    }),
+  ),
+  totalDistance: zod.number(),
+  unmatched: zod.array(zod.string()),
+  parsedCount: zod.number(),
+  matchedCount: zod.number(),
+});
+
+/**
  * Full-text search of communes by name or postal code (max 20 results)
  * @summary Search communes across all departments
  */
