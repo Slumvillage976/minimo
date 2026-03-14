@@ -6,6 +6,7 @@ import { anthropic } from "@workspace/integrations-anthropic-ai";
 const router: IRouter = Router();
 
 interface ResolvedStop {
+  nom: string;
   name: string;
   postalCode: string;
   lat: number;
@@ -14,11 +15,11 @@ interface ResolvedStop {
   originalInput: string;
 }
 
-// Nearest-neighbour reorder across arbitrary coordinates
-function reorderStops(stops: ResolvedStop[]): ResolvedStop[] {
-  if (stops.length <= 1) return stops;
+// Nearest-neighbour reorder — optional fixed departure stop
+function reorderStops(stops: ResolvedStop[], departureStop?: ResolvedStop): ResolvedStop[] {
+  if (stops.length <= 1) return departureStop ? [departureStop, ...stops] : stops;
   const remaining = [...stops];
-  const ordered: ResolvedStop[] = [remaining.shift()!];
+  const ordered: ResolvedStop[] = [departureStop ?? remaining.shift()!];
   while (remaining.length > 0) {
     const last = ordered[ordered.length - 1];
     let bestIdx = 0;
@@ -64,7 +65,7 @@ function normalize(s: string) {
 }
 
 router.post("/correct-tour", async (req, res): Promise<void> => {
-  const { rawText } = req.body as { rawText?: string };
+  const { rawText, departureCity } = req.body as { rawText?: string; departureCity?: string };
 
   if (!rawText || rawText.trim().length < 3) {
     res.status(400).json({ error: "invalid_params", message: "Le texte fourni est trop court." });
@@ -122,55 +123,58 @@ Réponse (JSON uniquement):`,
     return;
   }
 
-  // ── Step 2: Geocode each commune from our DB ──────────────────────────────
+  // ── Helper: geocode a single commune name ────────────────────────────────
+  async function geocodeOne(name: string): Promise<ResolvedStop | null> {
+    const sel = { nom: communesTable.nom, codePostal: communesTable.codePostal, lat: communesTable.lat, lng: communesTable.lng };
+
+    const exact = await db.select(sel).from(communesTable)
+      .where(sql`LOWER(unaccent(${communesTable.nom})) = LOWER(unaccent(${name}))`).limit(1);
+    if (exact.length > 0) {
+      const r = exact[0];
+      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "matched", originalInput: name };
+    }
+
+    const fuzzy = await db.select(sel).from(communesTable)
+      .where(or(ilike(communesTable.nom, `%${name}%`), ilike(communesTable.nom, `${name.split(" ")[0]}%`)))
+      .limit(1);
+    if (fuzzy.length > 0) {
+      const r = fuzzy[0];
+      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "fuzzy", originalInput: name };
+    }
+
+    return null;
+  }
+
+  // ── Step 2a: Geocode departure city (if provided) ─────────────────────────
+  let departureStop: ResolvedStop | undefined;
+  const departureCityUnmatched: string[] = [];
+  if (departureCity && departureCity.trim()) {
+    const dep = await geocodeOne(departureCity.trim());
+    if (dep) {
+      departureStop = dep;
+    } else {
+      departureCityUnmatched.push(departureCity.trim());
+    }
+  }
+
+  // ── Step 2b: Geocode each commune from the parsed list ────────────────────
   const resolved: ResolvedStop[] = [];
   const unmatched: string[] = [];
 
+  // Normalize departure city name to exclude it from the stop list (avoid duplicates)
+  const departureNorm = departureStop ? normalize(departureStop.nom) : null;
+
   for (const name of parsedNames) {
-    const norm = normalize(name);
-
-    // Try exact match first
-    const exact = await db
-      .select({
-        nom: communesTable.nom,
-        codePostal: communesTable.codePostal,
-        lat: communesTable.lat,
-        lng: communesTable.lng,
-      })
-      .from(communesTable)
-      .where(sql`LOWER(unaccent(${communesTable.nom})) = LOWER(unaccent(${name}))`)
-      .limit(1);
-
-    if (exact.length > 0) {
-      resolved.push({ ...exact[0], status: "matched", originalInput: name });
-      continue;
-    }
-
-    // Fuzzy: ilike with % (handles partial / slight mismatches)
-    const fuzzy = await db
-      .select({
-        nom: communesTable.nom,
-        codePostal: communesTable.codePostal,
-        lat: communesTable.lat,
-        lng: communesTable.lng,
-      })
-      .from(communesTable)
-      .where(
-        or(
-          ilike(communesTable.nom, `%${name}%`),
-          ilike(communesTable.nom, `${name.split(" ")[0]}%`)
-        )
-      )
-      .limit(1);
-
-    if (fuzzy.length > 0) {
-      resolved.push({ ...fuzzy[0], status: "fuzzy", originalInput: name });
+    if (departureNorm && normalize(name) === departureNorm) continue;
+    const result = await geocodeOne(name);
+    if (result) {
+      resolved.push(result);
     } else {
       unmatched.push(name);
     }
   }
 
-  if (resolved.length === 0) {
+  if (resolved.length === 0 && !departureStop) {
     res.status(400).json({
       error: "no_matches",
       message: "Aucune commune n'a pu être trouvée dans notre base de données.",
@@ -178,8 +182,8 @@ Réponse (JSON uniquement):`,
     return;
   }
 
-  // ── Step 3: Optimize order ────────────────────────────────────────────────
-  const optimized = reorderStops(resolved);
+  // ── Step 3: Optimize order (departure city is fixed first stop) ───────────
+  const optimized = reorderStops(resolved, departureStop);
   const dist = totalDistance(optimized);
 
   const stops = optimized.map((s, i) => ({
@@ -195,9 +199,9 @@ Réponse (JSON uniquement):`,
   res.json({
     stops,
     totalDistance: dist,
-    unmatched,
-    parsedCount: parsedNames.length,
-    matchedCount: resolved.length,
+    unmatched: [...departureCityUnmatched, ...unmatched],
+    parsedCount: parsedNames.length + (departureCity?.trim() ? 1 : 0),
+    matchedCount: resolved.length + (departureStop ? 1 : 0),
   });
 });
 

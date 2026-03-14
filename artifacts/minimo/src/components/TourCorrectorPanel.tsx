@@ -13,6 +13,7 @@ import {
   ChevronRight,
   MapPin,
   Flag,
+  Navigation,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
@@ -32,12 +33,12 @@ interface TourCorrectorPanelProps {
 
 const BASE_URL = import.meta.env.BASE_URL ?? '/';
 
-async function callCorrectTour(rawText: string): Promise<CorrectTourResult> {
+async function callCorrectTour(rawText: string, departureCity?: string): Promise<CorrectTourResult> {
   const url = `${BASE_URL}api/correct-tour`.replace('//', '/');
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rawText }),
+    body: JSON.stringify({ rawText, departureCity: departureCity?.trim() || undefined }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -57,6 +58,7 @@ Blaye`;
 
 export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps) {
   const [text, setText] = useState('');
+  const [departureCity, setDepartureCity] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -88,7 +90,7 @@ export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps
     setIsLoading(true);
     setError(null);
     try {
-      const data = await callCorrectTour(text);
+      const data = await callCorrectTour(text, departureCity);
       onResult(data);
     } catch (err: any) {
       setError(err.message || 'Une erreur est survenue.');
@@ -99,6 +101,7 @@ export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps
 
   const handleReset = () => {
     setText('');
+    setDepartureCity('');
     setFileName(null);
     setError(null);
     onResult({ stops: [], totalDistance: 0, unmatched: [], parsedCount: 0, matchedCount: 0 });
@@ -142,6 +145,35 @@ export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps
       {/* Input zone */}
       {!result?.stops.length && (
         <>
+          {/* Ville de départ */}
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-bold text-foreground flex items-center gap-2">
+              <Navigation className="w-4 h-4 text-violet-500" />
+              Ville de départ
+              <span className="text-xs font-normal text-muted-foreground ml-1">(optionnel)</span>
+            </label>
+            <div className="relative">
+              <input
+                type="text"
+                value={departureCity}
+                onChange={e => setDepartureCity(e.target.value)}
+                placeholder="Ex : Bordeaux, Lyon, Paris..."
+                className="w-full rounded-xl border-2 border-transparent bg-secondary/50 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-100 pl-4 pr-10 py-3 text-sm text-foreground placeholder:text-muted-foreground/50 outline-none transition-all"
+              />
+              {departureCity && (
+                <button
+                  onClick={() => setDepartureCity('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <XCircle className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Si renseignée, cette commune sera toujours placée en première position dans l'itinéraire optimisé.
+            </p>
+          </div>
+
           {/* File drop zone */}
           <div
             onDragOver={e => e.preventDefault()}
