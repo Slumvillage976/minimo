@@ -17,6 +17,7 @@ import {
   ListOrdered,
   Wand2,
   GripVertical,
+  Pencil,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -883,6 +884,22 @@ export default function RouteGenerator() {
                     ))}
                   </div>
                 </div>
+
+                {/* Modifier la tournée */}
+                <button
+                  onClick={() => {
+                    const names = routeData.villages.map(v => v.name);
+                    setManualWaypoints(names.length > 0 ? names : ['', '']);
+                    setManualRouteResult(null);
+                    setManualError(null);
+                    setRouteInputMode('manual');
+                  }}
+                  className="flex items-center justify-center gap-2 w-full py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Modifier la tournée
+                </button>
+
               </motion.div>
             )}
           </AnimatePresence>
