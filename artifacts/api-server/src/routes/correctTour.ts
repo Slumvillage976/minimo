@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, communesTable } from "@workspace/db";
-import { ilike, or, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 
 const router: IRouter = Router();
@@ -127,6 +127,7 @@ Réponse (JSON uniquement):`,
   async function geocodeOne(name: string): Promise<ResolvedStop | null> {
     const sel = { nom: communesTable.nom, codePostal: communesTable.codePostal, lat: communesTable.lat, lng: communesTable.lng };
 
+    // 1. Exact match (accent-insensitive)
     const exact = await db.select(sel).from(communesTable)
       .where(sql`LOWER(unaccent(${communesTable.nom})) = LOWER(unaccent(${name}))`).limit(1);
     if (exact.length > 0) {
@@ -134,11 +135,31 @@ Réponse (JSON uniquement):`,
       return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "matched", originalInput: name };
     }
 
-    const fuzzy = await db.select(sel).from(communesTable)
-      .where(or(ilike(communesTable.nom, `%${name}%`), ilike(communesTable.nom, `${name.split(" ")[0]}%`)))
+    // 2. Starts-with match: commune name starts with input (after accent normalization)
+    //    e.g. "Essigny" → "Essigny-le-Grand" ✓
+    //         "Urvilliers" → "Survilliers" ✗ (Survilliers doesn't START with Urvilliers)
+    const startsWith = await db.select(sel).from(communesTable)
+      .where(sql`unaccent(lower(${communesTable.nom})) LIKE unaccent(lower(${name})) || '%'`)
+      .orderBy(sql`length(${communesTable.nom}) ASC`)
       .limit(1);
-    if (fuzzy.length > 0) {
-      const r = fuzzy[0];
+    if (startsWith.length > 0) {
+      const r = startsWith[0];
+      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "fuzzy", originalInput: name };
+    }
+
+    // 3. Trigram similarity — high threshold (0.75) as last resort for genuine typos
+    //    Truncations (Marseill, Bordeau…) are already caught by starts-with above
+    const trgm = await db.select({
+      ...sel,
+      score: sql<number>`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name})))`,
+    })
+      .from(communesTable)
+      .where(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) > 0.75`)
+      .orderBy(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) DESC`)
+      .limit(1);
+
+    if (trgm.length > 0) {
+      const r = trgm[0];
       return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "fuzzy", originalInput: name };
     }
 
