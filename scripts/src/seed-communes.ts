@@ -34,16 +34,11 @@ async function main() {
   const regions = await fetchJson<ApiRegion[]>(
     "https://geo.api.gouv.fr/regions?fields=nom,code"
   );
-  const regionMap = new Map<string, string>(regions.map((r) => [r.code, r.nom]));
-  // Collectivités d'outre-mer (non retournées par /regions)
-  regionMap.set("975", "Saint-Pierre-et-Miquelon");
-  regionMap.set("977", "Saint-Barthélemy");
-  regionMap.set("978", "Saint-Martin");
-  regionMap.set("986", "Wallis-et-Futuna");
-  regionMap.set("987", "Polynésie française");
-  regionMap.set("988", "Nouvelle-Calédonie");
-  regionMap.set("989", "Terres australes et antarctiques françaises");
-  console.log(`  ${regions.length} regions loaded (+7 collectivités d'outre-mer)`);
+  // Régions métropolitaines uniquement (codes à 2 chiffres ≥ 11)
+  const OVERSEAS_REGIONS = new Set(["01", "02", "03", "04", "06", "975", "977", "978", "986", "987", "988", "989"]);
+  const metroRegions = regions.filter((r) => !OVERSEAS_REGIONS.has(r.code));
+  const regionMap = new Map<string, string>(metroRegions.map((r) => [r.code, r.nom]));
+  console.log(`  ${metroRegions.length} régions métropolitaines chargées (DOM-TOM exclus)`);
 
   console.log("Fetching departements...");
   const departements = await fetchJson<ApiDepartement[]>(
@@ -66,9 +61,11 @@ async function main() {
       c.codesPostaux &&
       c.codesPostaux.length > 0 &&
       c.codeDepartement &&
-      c.codeRegion
+      c.codeRegion &&
+      !OVERSEAS_REGIONS.has(c.codeRegion) &&
+      regionMap.has(c.codeRegion)
   );
-  console.log(`  ${valid.length} communes with coordinates and postal codes`);
+  console.log(`  ${valid.length} communes métropolitaines avec coordonnées et codes postaux`);
 
   const rows = valid.map((c) => {
     const [lng, lat] = c.centre!.coordinates;
