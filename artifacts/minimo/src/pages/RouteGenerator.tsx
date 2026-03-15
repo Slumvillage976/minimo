@@ -431,6 +431,14 @@ export default function RouteGenerator() {
             <TourCorrectorPanel
               result={correctedResult}
               onResult={(r) => setCorrectedResult(r.stops.length > 0 ? r : null)}
+              onEdit={(names) => {
+                setManualWaypoints(names.length > 0 ? names : ['', '']);
+                setManualRouteResult(null);
+                setManualError(null);
+                setRouteInputMode('manual');
+                setCorrectedResult(null);
+                setSidebarTab('generate');
+              }}
             />
           </div>
         )}

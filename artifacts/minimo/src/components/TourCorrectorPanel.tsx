@@ -14,6 +14,7 @@ import {
   MapPin,
   Flag,
   Navigation,
+  Pencil,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
@@ -29,6 +30,7 @@ interface CorrectTourResult {
 interface TourCorrectorPanelProps {
   onResult: (result: CorrectTourResult) => void;
   result: CorrectTourResult | null;
+  onEdit?: (stopNames: string[]) => void;
 }
 
 const BASE_URL = import.meta.env.BASE_URL ?? '/';
@@ -56,7 +58,7 @@ Pomerol
 Fronsac
 Blaye`;
 
-export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps) {
+export function TourCorrectorPanel({ onResult, result, onEdit }: TourCorrectorPanelProps) {
   const [text, setText] = useState('');
   const [departureCity, setDepartureCity] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -355,6 +357,17 @@ export function TourCorrectorPanel({ onResult, result }: TourCorrectorPanelProps
                 ))}
               </div>
             </div>
+
+            {/* Modifier */}
+            {onEdit && (
+              <button
+                onClick={() => onEdit(result.stops.map(s => s.name))}
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
+              >
+                <Pencil className="w-4 h-4" />
+                Modifier la tournée
+              </button>
+            )}
 
             {/* Reset */}
             <button
