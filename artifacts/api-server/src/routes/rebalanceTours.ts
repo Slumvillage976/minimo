@@ -50,6 +50,83 @@ function nearestNeighbor(stops: Stop[]): Stop[] {
   return result;
 }
 
+// ── 2-opt improvement pass ─────────────────────────────────────────────────
+function twoOpt(stops: Stop[]): Stop[] {
+  if (stops.length < 4) return stops;
+  let best = [...stops];
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let i = 1; i < best.length - 1; i++) {
+      for (let j = i + 1; j < best.length; j++) {
+        const before =
+          haversine(best[i - 1].lat, best[i - 1].lng, best[i].lat, best[i].lng) +
+          haversine(best[j].lat, best[j].lng, (best[j + 1] ?? best[0]).lat, (best[j + 1] ?? best[0]).lng);
+        const after =
+          haversine(best[i - 1].lat, best[i - 1].lng, best[j].lat, best[j].lng) +
+          haversine(best[i].lat, best[i].lng, (best[j + 1] ?? best[0]).lat, (best[j + 1] ?? best[0]).lng);
+        if (after < before - 0.01) {
+          // Reverse the segment [i..j]
+          const reversed = best.slice(i, j + 1).reverse();
+          best = [...best.slice(0, i), ...reversed, ...best.slice(j + 1)];
+          improved = true;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+// ── POST /api/tours/optimize ─────────────────────────────────────────────────
+router.post("/tours/optimize", async (req, res) => {
+  const { stops, name } = req.body as { stops: Stop[]; name: string };
+  if (!Array.isArray(stops) || stops.length < 2) {
+    res.status(400).json({ error: "invalid_params", message: "Au moins 2 arrêts requis." });
+    return;
+  }
+
+  const origDist = totalDistance(stops);
+
+  // Step 1: nearest-neighbor from original departure
+  const nnRoute = nearestNeighbor(stops);
+
+  // Step 2: 2-opt improvement (keeps departure fixed, optimises the rest)
+  const departure = nnRoute[0];
+  const optimisable = twoOpt(nnRoute);
+
+  // Ensure departure stays first
+  const depIdx = optimisable.findIndex(s => s.name === departure.name);
+  const finalRoute = depIdx > 0
+    ? [...optimisable.slice(depIdx), ...optimisable.slice(0, depIdx)]
+    : optimisable;
+
+  const newDist = totalDistance(finalRoute);
+  const improvement = Math.round((origDist - newDist) * 10) / 10;
+  const ordered = finalRoute.map((s, i) => ({ ...s, order: i + 1 }));
+
+  // Step 3: Claude provides a short explanation (non-blocking; fallback gracefully)
+  let raisonnement = "";
+  try {
+    const stopList = ordered.map((s, i) => `${i + 1}. ${s.name}`).join(", ");
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5",
+      max_tokens: 256,
+      messages: [{
+        role: "user",
+        content: `Tu es un expert en logistique de tournées françaises.
+La tournée "${name}" a été optimisée par algorithme nearest-neighbor + 2-opt.
+Résultat : ${ordered.length} arrêts, ${newDist} km (${improvement > 0 ? `-${improvement} km gagné` : 'déjà optimal'}).
+Nouvel ordre : ${stopList}.
+Donne UNE phrase courte (max 20 mots) expliquant l'optimisation géographique obtenue. Commence directement sans "La tournée" ni "L'optimisation". Réponse en français uniquement.`,
+      }],
+    });
+    const tb = msg.content.find(b => b.type === "text");
+    if (tb?.type === "text") raisonnement = tb.text.trim().replace(/^["']|["']$/g, '');
+  } catch { /* ignore */ }
+
+  res.json({ stops: ordered, totalDistance: newDist, origDistance: origDist, improvement, raisonnement });
+});
+
 router.post("/tours/rebalance", async (req, res) => {
   const { stopsA, stopsB, nameA, nameB } = req.body as {
     stopsA: Stop[];

@@ -118,6 +118,18 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
   const [savedA, setSavedA] = useState(false);
   const [savedB, setSavedB] = useState(false);
 
+  // ── Optimize single tour ────────────────────────────────────────────────
+  const [optimizingId, setOptimizingId] = useState<number | null>(null);
+  const [optimizeResults, setOptimizeResults] = useState<Record<number, {
+    stops: SavedStop[];
+    totalDistance: number;
+    origDistance: number;
+    improvement: number;
+    raisonnement: string;
+  }>>({});
+  const [savingOptimizedId, setSavingOptimizedId] = useState<number | null>(null);
+  const [savedOptimizedIds, setSavedOptimizedIds] = useState<Set<number>>(new Set());
+
   const fetchTours = useCallback(async (s = sort) => {
     setLoading(true);
     try {
@@ -147,6 +159,52 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
     const updated = await res.json();
     setTours(t => t.map(x => x.id === id ? { ...x, name: updated.name } : x));
     setRenamingId(null);
+  };
+
+  const handleOptimize = async (tour: SavedTour) => {
+    setOptimizingId(tour.id);
+    setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; });
+    try {
+      const res = await fetch(`${BASE}/api/tours/optimize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stops: tour.stops, name: tour.name }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setOptimizeResults(prev => ({ ...prev, [tour.id]: data }));
+      }
+    } finally {
+      setOptimizingId(null);
+    }
+  };
+
+  const handleSaveOptimized = async (tour: SavedTour) => {
+    const result = optimizeResults[tour.id];
+    if (!result) return;
+    setSavingOptimizedId(tour.id);
+    try {
+      const res = await fetch(`${BASE}/api/tours/${tour.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stops: result.stops,
+          totalDistance: result.totalDistance,
+          stopCount: result.stops.length,
+        }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setTours(t => t.map(x => x.id === tour.id ? updated : x));
+        setSavedOptimizedIds(prev => new Set([...prev, tour.id]));
+        setTimeout(() => {
+          setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; });
+          setSavedOptimizedIds(prev => { const s = new Set(prev); s.delete(tour.id); return s; });
+        }, 2200);
+      }
+    } finally {
+      setSavingOptimizedId(null);
+    }
   };
 
   const toggleCompare = (id: number) => {
@@ -475,6 +533,16 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                       <Map className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      onClick={() => handleOptimize(tour)}
+                      disabled={optimizingId === tour.id}
+                      title="Optimiser avec l'IA"
+                      className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-violet-600 hover:bg-violet-50 transition-colors disabled:opacity-50"
+                    >
+                      {optimizingId === tour.id
+                        ? <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500" />
+                        : <Sparkles className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
                       onClick={() => { setRenamingId(tour.id); setRenameValue(tour.name); }}
                       title="Renommer"
                       className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
@@ -490,6 +558,96 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                     </button>
                   </div>
                 </div>
+
+                {/* ── Optimization result panel ── */}
+                <AnimatePresence>
+                  {optimizeResults[tour.id] && (() => {
+                    const r = optimizeResults[tour.id];
+                    const isSaved = savedOptimizedIds.has(tour.id);
+                    const isSaving = savingOptimizedId === tour.id;
+                    return (
+                      <motion.div
+                        key={`opt-${tour.id}`}
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.25 }}
+                        className="overflow-hidden"
+                      >
+                        <div className="mt-2.5 pt-2.5 border-t border-primary/10">
+                          {/* Header banner */}
+                          <div className={cn(
+                            "flex items-center gap-2 px-2.5 py-1.5 rounded-lg mb-2",
+                            r.improvement > 0
+                              ? "bg-emerald-50 border border-emerald-200"
+                              : "bg-amber-50 border border-amber-200"
+                          )}>
+                            <Sparkles className={cn("w-3.5 h-3.5 shrink-0", r.improvement > 0 ? "text-emerald-600" : "text-amber-500")} />
+                            <div className="flex-1 min-w-0">
+                              {r.improvement > 0 ? (
+                                <span className="text-xs font-bold text-emerald-700">
+                                  Gain de <span className="text-emerald-600">{r.improvement} km</span>
+                                  <span className="font-normal text-emerald-600/80"> · {r.origDistance} → {r.totalDistance} km</span>
+                                </span>
+                              ) : (
+                                <span className="text-xs font-bold text-amber-700">Tournée déjà optimale</span>
+                              )}
+                              {r.raisonnement && (
+                                <p className="text-[10px] text-muted-foreground mt-0.5 italic leading-tight line-clamp-2">{r.raisonnement}</p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Optimized stop list */}
+                          <div className="flex flex-col gap-0.5 max-h-36 overflow-y-auto mb-2.5">
+                            {r.stops.map((s, i) => (
+                              <div key={s.name} className="flex items-center gap-1.5 px-1.5 py-0.5">
+                                <div className={cn(
+                                  "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                                  i === 0 ? "bg-primary text-white" : "bg-secondary text-muted-foreground"
+                                )}>
+                                  {i === 0 ? '⚑' : i + 1}
+                                </div>
+                                <span className="text-xs text-foreground truncate">{s.name}</span>
+                                {i < r.stops.length - 1 && (
+                                  <ChevronRight className="w-3 h-3 text-muted-foreground/30 shrink-0 ml-auto" />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Action buttons */}
+                          <div className="flex gap-1.5">
+                            <button
+                              onClick={() => handleSaveOptimized(tour)}
+                              disabled={isSaving || isSaved}
+                              className={cn(
+                                "flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold transition-all",
+                                isSaved
+                                  ? "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                  : isSaving
+                                  ? "bg-violet-100 text-violet-400 border border-violet-200 cursor-not-allowed"
+                                  : "bg-violet-600 text-white hover:bg-violet-700 shadow-sm shadow-violet-200"
+                              )}
+                            >
+                              {isSaved
+                                ? <><Check className="w-3.5 h-3.5" /> Enregistrée !</>
+                                : isSaving
+                                ? <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Enregistrement…</>
+                                : <><Save className="w-3.5 h-3.5" /> Ré-enregistrer</>}
+                            </button>
+                            <button
+                              onClick={() => setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; })}
+                              className="px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-secondary border border-border/50 transition-colors"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        </div>
+                      </motion.div>
+                    );
+                  })()}
+                </AnimatePresence>
               </motion.div>
             );
           })}
