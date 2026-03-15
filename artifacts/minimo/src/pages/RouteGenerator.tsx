@@ -18,6 +18,8 @@ import {
   Wand2,
   GripVertical,
   Pencil,
+  Bookmark,
+  BookmarkCheck,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -27,6 +29,7 @@ import {
 } from '@workspace/api-client-react';
 import { MapPanel, type SelectedMapCommune } from '@/components/MapPanel';
 import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
+import { SavedToursPanel, saveTourToApi, type SavedTour } from '@/components/SavedToursPanel';
 import { cn } from '@/lib/utils';
 import type { GenerateRouteRequestMode, Commune, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 
@@ -270,13 +273,18 @@ export default function RouteGenerator() {
   const [mode, setMode] = useState<GenerateRouteRequestMode>('logical');
   const [fromMap, setFromMap] = useState(false);
   const [pendingCommune, setPendingCommune] = useState<SelectedMapCommune | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct'>('generate');
+  const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct' | 'saved'>('generate');
   const [correctedResult, setCorrectedResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   const [routeInputMode, setRouteInputMode] = useState<'auto' | 'manual'>('auto');
   const [manualWaypoints, setManualWaypoints] = useState<string[]>(['', '']);
   const [manualError, setManualError] = useState<string | null>(null);
   const [isManualGenerating, setIsManualGenerating] = useState(false);
   const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
+  // Saved tours state
+  const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
+  const [saveState, setSaveState] = useState<Record<string, 'idle' | 'saving' | 'saved'>>({});
+  const [saveNamePrompt, setSaveNamePrompt] = useState<{ key: string; defaultName: string; onConfirm: (name: string) => Promise<void> } | null>(null);
+  const [saveNameValue, setSaveNameValue] = useState('');
   const sidebarRef = useRef<HTMLDivElement>(null);
   const generateBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -375,6 +383,26 @@ export default function RouteGenerator() {
   const removeWaypoint = (i: number) => setManualWaypoints(prev => prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev);
   const updateWaypoint = (i: number, val: string) => setManualWaypoints(prev => prev.map((w, idx) => idx === i ? val : w));
 
+  // ── Save helper ────────────────────────────────────────────────────────────
+  const triggerSave = useCallback((key: string, defaultName: string, onConfirm: (name: string) => Promise<void>) => {
+    setSaveNameValue(defaultName);
+    setSaveNamePrompt({ key, defaultName, onConfirm });
+  }, []);
+
+  const confirmSave = useCallback(async () => {
+    if (!saveNamePrompt) return;
+    const { key, onConfirm } = saveNamePrompt;
+    setSaveNamePrompt(null);
+    setSaveState(s => ({ ...s, [key]: 'saving' }));
+    try {
+      await onConfirm(saveNameValue || saveNamePrompt.defaultName);
+      setSaveState(s => ({ ...s, [key]: 'saved' }));
+      setTimeout(() => setSaveState(s => ({ ...s, [key]: 'idle' })), 3000);
+    } catch {
+      setSaveState(s => ({ ...s, [key]: 'idle' }));
+    }
+  }, [saveNamePrompt, saveNameValue]);
+
   const canGenerate = !!selectedCommune && !isGenerating;
   const canManualGenerate = manualWaypoints.some(w => w.trim()) && !isManualGenerating;
   const isLoadingFromMap = !!pendingCommune;
@@ -397,30 +425,42 @@ export default function RouteGenerator() {
             Planification logistique territoriale intelligente.
           </p>
           {/* Tab switcher */}
-          <div className="flex bg-secondary/70 p-1 rounded-xl border border-border/50">
+          <div className="flex bg-secondary/70 p-1 rounded-xl border border-border/50 gap-0.5">
             <button
-              onClick={() => { setSidebarTab('generate'); setCorrectedResult(null); }}
+              onClick={() => { setSidebarTab('generate'); setCorrectedResult(null); setMapSavedTour(null); }}
               className={cn(
-                "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
                 sidebarTab === 'generate'
                   ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <MapIcon className="w-3.5 h-3.5" />
-              Générer un parcours
+              <MapIcon className="w-3 h-3" />
+              Générer
             </button>
             <button
-              onClick={() => setSidebarTab('correct')}
+              onClick={() => { setSidebarTab('correct'); setMapSavedTour(null); }}
               className={cn(
-                "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
                 sidebarTab === 'correct'
                   ? "bg-white text-violet-600 shadow-sm ring-1 ring-black/5"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              Corriger une tournée
+              <Sparkles className="w-3 h-3" />
+              Corriger
+            </button>
+            <button
+              onClick={() => setSidebarTab('saved')}
+              className={cn(
+                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
+                sidebarTab === 'saved'
+                  ? "bg-white text-amber-600 shadow-sm ring-1 ring-black/5"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              <Bookmark className="w-3 h-3" />
+              Tournées
             </button>
           </div>
         </div>
@@ -438,6 +478,31 @@ export default function RouteGenerator() {
                 setRouteInputMode('manual');
                 setCorrectedResult(null);
                 setSidebarTab('generate');
+              }}
+              onSave={correctedResult?.stops.length ? () => {
+                const key = 'corrected';
+                const firstName = correctedResult.stops[0]?.name ?? 'Départ';
+                const lastName = correctedResult.stops[correctedResult.stops.length - 1]?.name ?? 'Arrivée';
+                triggerSave(key, `${firstName} → ${lastName}`, async (name) => {
+                  await saveTourToApi({
+                    name,
+                    mode: 'corrected',
+                    stops: correctedResult.stops.map(s => ({ name: s.name, postalCode: s.postalCode ?? '', lat: s.lat, lng: s.lng, order: s.order })),
+                    totalDistance: correctedResult.totalDistance,
+                  });
+                });
+              } : undefined}
+              saveState={saveState['corrected']}
+            />
+          </div>
+        )}
+
+        {/* ── Onglet Mes tournées ── */}
+        {sidebarTab === 'saved' && (
+          <div className="p-6 lg:p-8">
+            <SavedToursPanel
+              onViewOnMap={(tour) => {
+                setMapSavedTour(tour);
               }}
             />
           </div>
@@ -815,13 +880,42 @@ export default function RouteGenerator() {
                         ))}
                       </div>
 
-                      <button
-                        onClick={() => { setManualRouteResult(null); setManualWaypoints(['', '']); setManualError(null); }}
-                        className="flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground border-2 border-dashed border-border hover:border-primary/30 hover:text-primary hover:bg-primary/5 transition-all"
-                      >
-                        <X className="w-4 h-4" />
-                        Réinitialiser
-                      </button>
+                      <div className="flex gap-2">
+                        <button
+                          disabled={saveState['manual'] === 'saving' || saveState['manual'] === 'saved'}
+                          onClick={() => {
+                            const key = 'manual';
+                            const firstName = manualRouteResult.stops[0]?.name ?? 'Départ';
+                            const lastName = manualRouteResult.stops[manualRouteResult.stops.length - 1]?.name ?? 'Arrivée';
+                            triggerSave(key, `${firstName} → ${lastName}`, async (name) => {
+                              await saveTourToApi({
+                                name,
+                                mode: 'manual',
+                                stops: manualRouteResult.stops.map(s => ({ name: s.name, postalCode: s.postalCode ?? '', lat: s.lat, lng: s.lng, order: s.order })),
+                                totalDistance: manualRouteResult.totalDistance,
+                              });
+                            });
+                          }}
+                          className={cn(
+                            "flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold border-2 transition-all",
+                            saveState['manual'] === 'saved'
+                              ? "border-emerald-300 text-emerald-600 bg-emerald-50"
+                              : "border-dashed border-amber-300 text-amber-600 hover:bg-amber-50 hover:border-amber-500 disabled:opacity-50"
+                          )}
+                        >
+                          {saveState['manual'] === 'saving' ? <Loader2 className="w-4 h-4 animate-spin" /> :
+                           saveState['manual'] === 'saved' ? <BookmarkCheck className="w-4 h-4" /> :
+                           <Bookmark className="w-4 h-4" />}
+                          {saveState['manual'] === 'saved' ? 'Enregistrée' : 'Enregistrer'}
+                        </button>
+                        <button
+                          onClick={() => { setManualRouteResult(null); setManualWaypoints(['', '']); setManualError(null); }}
+                          className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-muted-foreground border-2 border-dashed border-border hover:border-primary/30 hover:text-primary hover:bg-primary/5 transition-all"
+                        >
+                          <X className="w-4 h-4" />
+                          Réinitialiser
+                        </button>
+                      </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -893,20 +987,51 @@ export default function RouteGenerator() {
                   </div>
                 </div>
 
-                {/* Modifier la tournée */}
-                <button
-                  onClick={() => {
-                    const names = routeData.villages.map(v => v.name);
-                    setManualWaypoints(names.length > 0 ? names : ['', '']);
-                    setManualRouteResult(null);
-                    setManualError(null);
-                    setRouteInputMode('manual');
-                  }}
-                  className="flex items-center justify-center gap-2 w-full py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
-                >
-                  <Pencil className="w-4 h-4" />
-                  Modifier la tournée
-                </button>
+                {/* Actions: Modifier + Enregistrer */}
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      const names = routeData.villages.map(v => v.name);
+                      setManualWaypoints(names.length > 0 ? names : ['', '']);
+                      setManualRouteResult(null);
+                      setManualError(null);
+                      setRouteInputMode('manual');
+                    }}
+                    className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
+                  >
+                    <Pencil className="w-4 h-4" />
+                    Modifier
+                  </button>
+                  <button
+                    disabled={saveState['auto'] === 'saving' || saveState['auto'] === 'saved'}
+                    onClick={() => {
+                      const key = 'auto';
+                      const firstName = routeData.villages[0]?.name ?? 'Départ';
+                      const lastName = routeData.villages[routeData.villages.length - 1]?.name ?? 'Arrivée';
+                      triggerSave(key, `${firstName} → ${lastName}`, async (name) => {
+                        await saveTourToApi({
+                          name,
+                          mode: 'auto',
+                          stops: routeData.villages.map(v => ({ name: v.name, postalCode: v.postalCode, lat: v.lat, lng: v.lng, order: v.order })),
+                          totalDistance: Math.round(routeData.totalDistance),
+                          region: selectedRegion,
+                          department: selectedDept,
+                        });
+                      });
+                    }}
+                    className={cn(
+                      "flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border-2 text-sm font-semibold transition-all",
+                      saveState['auto'] === 'saved'
+                        ? "border-emerald-300 text-emerald-600 bg-emerald-50"
+                        : "border-dashed border-amber-300 text-amber-600 hover:bg-amber-50 hover:border-amber-500 disabled:opacity-50"
+                    )}
+                  >
+                    {saveState['auto'] === 'saving' ? <Loader2 className="w-4 h-4 animate-spin" /> :
+                     saveState['auto'] === 'saved' ? <BookmarkCheck className="w-4 h-4" /> :
+                     <Bookmark className="w-4 h-4" />}
+                    {saveState['auto'] === 'saved' ? 'Enregistrée' : 'Enregistrer'}
+                  </button>
+                </div>
 
               </motion.div>
             )}
@@ -920,15 +1045,74 @@ export default function RouteGenerator() {
       {/* ── Map — toujours visible ── */}
       <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
         <MapPanel
-          villages={routeInputMode === 'auto' ? routeData?.villages : undefined}
+          villages={routeInputMode === 'auto' && !mapSavedTour ? routeData?.villages : undefined}
           correctedStops={
-            sidebarTab === 'correct' ? correctedResult?.stops :
-            (sidebarTab === 'generate' && routeInputMode === 'manual') ? manualRouteResult?.stops :
-            undefined
+            mapSavedTour
+              ? mapSavedTour.stops.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order, status: 'matched' as const, originalInput: s.name }))
+              : sidebarTab === 'correct' ? correctedResult?.stops
+              : (sidebarTab === 'generate' && routeInputMode === 'manual') ? manualRouteResult?.stops
+              : undefined
           }
           onCommuneSelect={handleMapCommuneSelect}
         />
       </main>
+
+      {/* ── Save name prompt modal ── */}
+      <AnimatePresence>
+        {saveNamePrompt && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4"
+            onClick={() => setSaveNamePrompt(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0, y: 12 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.95, opacity: 0, y: 8 }}
+              transition={{ type: 'spring', stiffness: 350, damping: 28 }}
+              onClick={e => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-sm flex flex-col gap-4"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 flex items-center justify-center shrink-0">
+                  <Bookmark className="w-5 h-5 text-amber-600" />
+                </div>
+                <div>
+                  <p className="font-bold text-foreground">Enregistrer la tournée</p>
+                  <p className="text-xs text-muted-foreground">Donnez un nom à cette tournée</p>
+                </div>
+              </div>
+
+              <input
+                autoFocus
+                type="text"
+                value={saveNameValue}
+                onChange={e => setSaveNameValue(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') confirmSave(); if (e.key === 'Escape') setSaveNamePrompt(null); }}
+                placeholder={saveNamePrompt.defaultName}
+                className="w-full rounded-xl border-2 border-border focus:border-primary focus:ring-4 focus:ring-primary/10 px-4 py-3 text-sm font-medium text-foreground outline-none transition-all"
+              />
+
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setSaveNamePrompt(null)}
+                  className="flex-1 py-3 rounded-xl border-2 border-border text-sm font-semibold text-muted-foreground hover:bg-secondary/60 transition-all"
+                >
+                  Annuler
+                </button>
+                <button
+                  onClick={confirmSave}
+                  className="flex-1 py-3 rounded-xl bg-amber-500 text-white text-sm font-bold hover:bg-amber-600 shadow-lg shadow-amber-200 transition-all"
+                >
+                  Enregistrer
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );

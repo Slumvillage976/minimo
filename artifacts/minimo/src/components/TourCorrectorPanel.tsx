@@ -15,6 +15,8 @@ import {
   Flag,
   Navigation,
   Pencil,
+  Bookmark,
+  BookmarkCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
@@ -31,6 +33,8 @@ interface TourCorrectorPanelProps {
   onResult: (result: CorrectTourResult) => void;
   result: CorrectTourResult | null;
   onEdit?: (stopNames: string[]) => void;
+  onSave?: () => void;
+  saveState?: string;
 }
 
 const BASE_URL = import.meta.env.BASE_URL ?? '/';
@@ -58,7 +62,7 @@ Pomerol
 Fronsac
 Blaye`;
 
-export function TourCorrectorPanel({ onResult, result, onEdit }: TourCorrectorPanelProps) {
+export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState }: TourCorrectorPanelProps) {
   const [text, setText] = useState('');
   const [departureCity, setDepartureCity] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -358,16 +362,35 @@ export function TourCorrectorPanel({ onResult, result, onEdit }: TourCorrectorPa
               </div>
             </div>
 
-            {/* Modifier */}
-            {onEdit && (
-              <button
-                onClick={() => onEdit(result.stops.map(s => s.name))}
-                className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
-              >
-                <Pencil className="w-4 h-4" />
-                Modifier la tournée
-              </button>
-            )}
+            {/* Actions: Modifier + Enregistrer */}
+            <div className="flex gap-2">
+              {onEdit && (
+                <button
+                  onClick={() => onEdit(result.stops.map(s => s.name))}
+                  className="flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-primary/30 text-sm font-semibold text-primary hover:bg-primary/5 hover:border-primary/60 transition-all"
+                >
+                  <Pencil className="w-4 h-4" />
+                  Modifier
+                </button>
+              )}
+              {onSave && (
+                <button
+                  disabled={saveState === 'saving' || saveState === 'saved'}
+                  onClick={onSave}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-2 py-3 rounded-xl border-2 text-sm font-semibold transition-all",
+                    saveState === 'saved'
+                      ? "border-emerald-300 text-emerald-600 bg-emerald-50"
+                      : "border-dashed border-amber-300 text-amber-600 hover:bg-amber-50 hover:border-amber-500 disabled:opacity-50"
+                  )}
+                >
+                  {saveState === 'saving' ? <Loader2 className="w-4 h-4 animate-spin" /> :
+                   saveState === 'saved' ? <BookmarkCheck className="w-4 h-4" /> :
+                   <Bookmark className="w-4 h-4" />}
+                  {saveState === 'saved' ? 'Enregistrée' : 'Enregistrer'}
+                </button>
+              )}
+            </div>
 
             {/* Reset */}
             <button
