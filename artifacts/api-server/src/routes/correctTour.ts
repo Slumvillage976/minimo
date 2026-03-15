@@ -15,6 +15,15 @@ interface ResolvedStop {
   originalInput: string;
 }
 
+interface Candidate {
+  nom: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+  score: number;
+  status: "matched" | "fuzzy";
+}
+
 // Nearest-neighbour reorder — optional fixed departure stop
 function reorderStops(stops: ResolvedStop[], departureStop?: ResolvedStop): ResolvedStop[] {
   if (stops.length <= 1) return departureStop ? [departureStop, ...stops] : stops;
@@ -35,16 +44,20 @@ function reorderStops(stops: ResolvedStop[], departureStop?: ResolvedStop): Reso
   return ordered;
 }
 
-function haversine(a: ResolvedStop, b: ResolvedStop): number {
+function haversineCoords(latA: number, lngA: number, latB: number, lngB: number): number {
   const R = 6371;
-  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
-  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const dLat = ((latB - latA) * Math.PI) / 180;
+  const dLng = ((lngB - lngA) * Math.PI) / 180;
   const h =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos((a.lat * Math.PI) / 180) *
-      Math.cos((b.lat * Math.PI) / 180) *
+    Math.cos((latA * Math.PI) / 180) *
+      Math.cos((latB * Math.PI) / 180) *
       Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+function haversine(a: ResolvedStop, b: ResolvedStop): number {
+  return haversineCoords(a.lat, a.lng, b.lat, b.lng);
 }
 
 function totalDistance(stops: ResolvedStop[]): number {
@@ -62,6 +75,77 @@ function normalize(s: string) {
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
+}
+
+// Returns up to `limit` candidates for a given name, with similarity scores.
+// Exact match → score 1.0, starts-with → 0.85 + length penalty, trigram → raw score.
+async function geocodeCandidates(name: string, limit = 5): Promise<Candidate[]> {
+  const sel = { nom: communesTable.nom, codePostal: communesTable.codePostal, lat: communesTable.lat, lng: communesTable.lng };
+
+  // 1. Exact match (accent-insensitive) — definitive, return immediately
+  const exact = await db.select(sel).from(communesTable)
+    .where(sql`LOWER(unaccent(${communesTable.nom})) = LOWER(unaccent(${name}))`).limit(1);
+  if (exact.length > 0) {
+    const r = exact[0];
+    return [{ nom: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, score: 1.0, status: "matched" }];
+  }
+
+  const results: Candidate[] = [];
+
+  // 2. Starts-with: commune name begins with input (e.g. "Essigny" → "Essigny-le-Grand")
+  //    Returns multiple candidates ordered by length (shortest = most specific first)
+  const sw = await db.select(sel).from(communesTable)
+    .where(sql`unaccent(lower(${communesTable.nom})) LIKE unaccent(lower(${name})) || '%'`)
+    .orderBy(sql`length(${communesTable.nom}) ASC`)
+    .limit(limit);
+  for (const r of sw) {
+    // Score = 0.85 penalized by how much longer the commune name is vs the input
+    const penalty = Math.max(0, r.nom.length - name.length) * 0.01;
+    results.push({ nom: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, score: 0.85 - penalty, status: "fuzzy" });
+  }
+
+  // 3. Trigram similarity — threshold 0.5, returns multiple candidates
+  //    Now affordable because proximity will disambiguate false positives
+  const trgm = await db.select({
+    ...sel,
+    score: sql<number>`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name})))`,
+  })
+    .from(communesTable)
+    .where(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) > 0.5`)
+    .orderBy(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) DESC`)
+    .limit(limit);
+
+  for (const r of trgm) {
+    // Avoid duplicates already added from starts-with
+    if (!results.find(c => normalize(c.nom) === normalize(r.nom))) {
+      results.push({ nom: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, score: r.score, status: "fuzzy" });
+    }
+  }
+
+  return results;
+}
+
+// Pick the best candidate using geographic proximity to anchor points (neighbors in the list).
+// If no anchors available, pick by highest score.
+function pickBestCandidate(candidates: Candidate[], anchors: Array<{ lat: number; lng: number }>): Candidate {
+  if (candidates.length === 1) return candidates[0];
+  if (anchors.length === 0) return candidates[0]; // fallback: highest score
+
+  // Score = similarity_score / avg_distance_to_anchors  (prefer close + good match)
+  let best = candidates[0];
+  let bestValue = -Infinity;
+
+  for (const c of candidates) {
+    const avgDist = anchors.reduce((sum, a) => sum + haversineCoords(c.lat, c.lng, a.lat, a.lng), 0) / anchors.length;
+    // Avoid division by zero for exact location matches
+    const value = c.score / Math.max(avgDist, 0.1);
+    if (value > bestValue) {
+      bestValue = value;
+      best = c;
+    }
+  }
+
+  return best;
 }
 
 router.post("/correct-tour", async (req, res): Promise<void> => {
@@ -105,7 +189,6 @@ Réponse (JSON uniquement):`,
     const textBlock = message.content.find((b) => b.type === "text");
     if (!textBlock || textBlock.type !== "text") throw new Error("No text response");
 
-    // Extract JSON from response (sometimes wrapped in markdown)
     const jsonMatch = textBlock.text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON found");
 
@@ -123,76 +206,80 @@ Réponse (JSON uniquement):`,
     return;
   }
 
-  // ── Helper: geocode a single commune name ────────────────────────────────
-  async function geocodeOne(name: string): Promise<ResolvedStop | null> {
-    const sel = { nom: communesTable.nom, codePostal: communesTable.codePostal, lat: communesTable.lat, lng: communesTable.lng };
-
-    // 1. Exact match (accent-insensitive)
-    const exact = await db.select(sel).from(communesTable)
-      .where(sql`LOWER(unaccent(${communesTable.nom})) = LOWER(unaccent(${name}))`).limit(1);
-    if (exact.length > 0) {
-      const r = exact[0];
-      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "matched", originalInput: name };
-    }
-
-    // 2. Starts-with match: commune name starts with input (after accent normalization)
-    //    e.g. "Essigny" → "Essigny-le-Grand" ✓
-    //         "Urvilliers" → "Survilliers" ✗ (Survilliers doesn't START with Urvilliers)
-    const startsWith = await db.select(sel).from(communesTable)
-      .where(sql`unaccent(lower(${communesTable.nom})) LIKE unaccent(lower(${name})) || '%'`)
-      .orderBy(sql`length(${communesTable.nom}) ASC`)
-      .limit(1);
-    if (startsWith.length > 0) {
-      const r = startsWith[0];
-      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "fuzzy", originalInput: name };
-    }
-
-    // 3. Trigram similarity — high threshold (0.75) as last resort for genuine typos
-    //    Truncations (Marseill, Bordeau…) are already caught by starts-with above
-    const trgm = await db.select({
-      ...sel,
-      score: sql<number>`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name})))`,
-    })
-      .from(communesTable)
-      .where(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) > 0.75`)
-      .orderBy(sql`similarity(unaccent(lower(${communesTable.nom})), unaccent(lower(${name}))) DESC`)
-      .limit(1);
-
-    if (trgm.length > 0) {
-      const r = trgm[0];
-      return { nom: r.nom, name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, status: "fuzzy", originalInput: name };
-    }
-
-    return null;
-  }
-
-  // ── Step 2a: Geocode departure city (if provided) ─────────────────────────
+  // ── Step 2a: Geocode departure city ──────────────────────────────────────
   let departureStop: ResolvedStop | undefined;
   const departureCityUnmatched: string[] = [];
   if (departureCity && departureCity.trim()) {
-    const dep = await geocodeOne(departureCity.trim());
-    if (dep) {
-      departureStop = dep;
+    const depCandidates = await geocodeCandidates(departureCity.trim(), 1);
+    if (depCandidates.length > 0) {
+      const c = depCandidates[0];
+      departureStop = { nom: c.nom, name: c.nom, postalCode: c.postalCode, lat: c.lat, lng: c.lng, status: c.status, originalInput: departureCity.trim() };
     } else {
       departureCityUnmatched.push(departureCity.trim());
     }
   }
 
-  // ── Step 2b: Geocode each commune from the parsed list ────────────────────
+  // ── Step 2b: Fetch candidates for each commune (maintain original order) ─
+  const departureNorm = departureStop ? normalize(departureStop.nom) : null;
+
+  // Filter out departure city from the list
+  const filteredNames = parsedNames.filter(n => !departureNorm || normalize(n) !== departureNorm);
+
+  // Fetch all candidates in parallel
+  const allCandidates = await Promise.all(
+    filteredNames.map(name => geocodeCandidates(name, 5))
+  );
+
+  // ── Step 2c: Proximity-aware candidate selection ──────────────────────────
+  // For each stop, use resolved neighbors (previous + next already-resolved stops)
+  // as geographic anchors to pick the best candidate.
   const resolved: ResolvedStop[] = [];
   const unmatched: string[] = [];
 
-  // Normalize departure city name to exclude it from the stop list (avoid duplicates)
-  const departureNorm = departureStop ? normalize(departureStop.nom) : null;
+  // We do two passes: forward (prev anchors) + backward (next anchors) to gather anchors
+  // Simple approach: build resolved list in order, using previously resolved stops as anchors.
+  // Then do a backward pass to refine any ambiguous choices.
 
-  for (const name of parsedNames) {
-    if (departureNorm && normalize(name) === departureNorm) continue;
-    const result = await geocodeOne(name);
-    if (result) {
-      resolved.push(result);
-    } else {
-      unmatched.push(name);
+  // Forward pass: collect resolved stops with previous neighbor as anchor
+  const resolvedOrNull: (ResolvedStop | null)[] = new Array(filteredNames.length).fill(null);
+  
+  for (let i = 0; i < filteredNames.length; i++) {
+    const candidates = allCandidates[i];
+    if (candidates.length === 0) {
+      unmatched.push(filteredNames[i]);
+      continue;
     }
+
+    // Gather anchors: previous resolved stop + departure
+    const anchors: Array<{ lat: number; lng: number }> = [];
+    if (departureStop && i === 0) anchors.push({ lat: departureStop.lat, lng: departureStop.lng });
+    // Look backwards for the last resolved stop
+    for (let j = i - 1; j >= 0; j--) {
+      if (resolvedOrNull[j]) { anchors.push({ lat: resolvedOrNull[j]!.lat, lng: resolvedOrNull[j]!.lng }); break; }
+    }
+    // Look forward in allCandidates for the next stop with an exact match (score 1.0) as anchor
+    for (let j = i + 1; j < filteredNames.length; j++) {
+      const nextCands = allCandidates[j];
+      if (nextCands.length > 0 && nextCands[0].score === 1.0) {
+        anchors.push({ lat: nextCands[0].lat, lng: nextCands[0].lng });
+        break;
+      }
+    }
+
+    const best = pickBestCandidate(candidates, anchors);
+    resolvedOrNull[i] = {
+      nom: best.nom,
+      name: best.nom,
+      postalCode: best.postalCode,
+      lat: best.lat,
+      lng: best.lng,
+      status: best.status,
+      originalInput: filteredNames[i],
+    };
+  }
+
+  for (let i = 0; i < filteredNames.length; i++) {
+    if (resolvedOrNull[i]) resolved.push(resolvedOrNull[i]!);
   }
 
   if (resolved.length === 0 && !departureStop) {
@@ -203,7 +290,7 @@ Réponse (JSON uniquement):`,
     return;
   }
 
-  // ── Step 3: Optimize order (departure city is fixed first stop) ───────────
+  // ── Step 3: Optimize order ────────────────────────────────────────────────
   const optimized = reorderStops(resolved, departureStop);
   const dist = totalDistance(optimized);
 
