@@ -188,6 +188,7 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          name: tour.name,
           stops: result.stops,
           totalDistance: result.totalDistance,
           stopCount: result.stops.length,
@@ -195,12 +196,14 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
       });
       if (res.ok) {
         const updated = await res.json();
+        // Update tour card immediately with new distance/stops
         setTours(t => t.map(x => x.id === tour.id ? updated : x));
+        // Show "Enregistrée!" briefly, then close panel
         setSavedOptimizedIds(prev => new Set([...prev, tour.id]));
         setTimeout(() => {
           setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; });
           setSavedOptimizedIds(prev => { const s = new Set(prev); s.delete(tour.id); return s; });
-        }, 2200);
+        }, 900);
       }
     } finally {
       setSavingOptimizedId(null);
@@ -637,10 +640,13 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                                 : <><Save className="w-3.5 h-3.5" /> Ré-enregistrer</>}
                             </button>
                             <button
-                              onClick={() => setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; })}
+                              onClick={() => {
+                                setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; });
+                                setSavedOptimizedIds(prev => { const s = new Set(prev); s.delete(tour.id); return s; });
+                              }}
                               className="px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-secondary border border-border/50 transition-colors"
                             >
-                              Annuler
+                              {isSaved ? 'Fermer' : 'Annuler'}
                             </button>
                           </div>
                         </div>
