@@ -12,6 +12,11 @@ import {
   X,
   MapPin,
   Sparkles,
+  Plus,
+  Trash2,
+  ListOrdered,
+  Wand2,
+  GripVertical,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -266,6 +271,11 @@ export default function RouteGenerator() {
   const [pendingCommune, setPendingCommune] = useState<SelectedMapCommune | null>(null);
   const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct'>('generate');
   const [correctedResult, setCorrectedResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
+  const [routeInputMode, setRouteInputMode] = useState<'auto' | 'manual'>('auto');
+  const [manualWaypoints, setManualWaypoints] = useState<string[]>(['', '']);
+  const [manualError, setManualError] = useState<string | null>(null);
+  const [isManualGenerating, setIsManualGenerating] = useState(false);
+  const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const generateBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -331,7 +341,41 @@ export default function RouteGenerator() {
     setFromMap(false);
   };
 
+  const handleManualGenerate = useCallback(async () => {
+    const filled = manualWaypoints.filter(w => w.trim());
+    if (filled.length === 0) return;
+    setIsManualGenerating(true);
+    setManualError(null);
+    setManualRouteResult(null);
+    try {
+      const base = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
+      const res = await fetch(`${base}/api/correct-tour`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rawText: filled.join('\n'),
+          departureCity: selectedCommune || undefined,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as any).message || `Erreur ${res.status}`);
+      }
+      const data = await res.json();
+      setManualRouteResult(data);
+    } catch (err: any) {
+      setManualError(err.message || 'Une erreur est survenue.');
+    } finally {
+      setIsManualGenerating(false);
+    }
+  }, [manualWaypoints, selectedCommune]);
+
+  const addWaypoint = () => setManualWaypoints(prev => prev.length < 35 ? [...prev, ''] : prev);
+  const removeWaypoint = (i: number) => setManualWaypoints(prev => prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev);
+  const updateWaypoint = (i: number, val: string) => setManualWaypoints(prev => prev.map((w, idx) => idx === i ? val : w));
+
   const canGenerate = !!selectedCommune && !isGenerating;
+  const canManualGenerate = manualWaypoints.some(w => w.trim()) && !isManualGenerating;
   const isLoadingFromMap = !!pendingCommune;
 
   return (
@@ -499,92 +543,281 @@ export default function RouteGenerator() {
           <hr className="border-border/50" />
 
           {/* Paramètres du parcours */}
-          <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-5">
             <h2 className="text-lg font-display font-semibold text-foreground flex items-center gap-2">
               <SettingsIcon className="w-5 h-5 text-primary" />
               Paramètres du parcours
             </h2>
 
-            {/* Slider */}
-            <div className="space-y-4">
-              <div className="flex items-center justify-between ml-1">
-                <label className="text-sm font-semibold text-foreground/80">Nombre d'étapes</label>
-                <span className="bg-primary/10 text-primary font-bold px-3 py-1 rounded-lg text-sm">
-                  {villageCount} villages
-                </span>
-              </div>
-              <input
-                type="range"
-                min="2"
-                max="35"
-                value={villageCount}
-                onChange={(e) => setVillageCount(parseInt(e.target.value))}
-                className="w-full accent-primary"
-              />
-              <div className="flex justify-between text-xs text-muted-foreground px-1">
-                <span>2</span>
-                <span>35</span>
-              </div>
+            {/* Mode auto / manuel toggle */}
+            <div className="flex bg-secondary/70 p-1 rounded-xl border border-border/50">
+              <button
+                onClick={() => { setRouteInputMode('auto'); setManualRouteResult(null); setManualError(null); }}
+                className={cn(
+                  "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                  routeInputMode === 'auto'
+                    ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                Automatique
+              </button>
+              <button
+                onClick={() => { setRouteInputMode('manual'); }}
+                className={cn(
+                  "flex-1 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 flex items-center justify-center gap-1.5",
+                  routeInputMode === 'manual'
+                    ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+                Manuel
+              </button>
             </div>
 
-            {/* Mode Toggle */}
-            <div className="space-y-2">
-              <label className="text-sm font-semibold text-foreground/80 ml-1">Algorithme de tracé</label>
-              <div className="flex bg-secondary/50 p-1.5 rounded-xl border border-border/50">
-                <button
-                  onClick={() => setMode('logical')}
-                  className={cn(
-                    "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                    mode === 'logical'
-                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Logique (Proximité)
-                </button>
-                <button
-                  onClick={() => setMode('random')}
-                  className={cn(
-                    "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                    mode === 'random'
-                      ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  Aléatoire
-                </button>
-              </div>
-            </div>
+            {/* ── Mode Automatique ── */}
+            {routeInputMode === 'auto' && (
+              <>
+                {/* Slider */}
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between ml-1">
+                    <label className="text-sm font-semibold text-foreground/80">Nombre d'étapes</label>
+                    <span className="bg-primary/10 text-primary font-bold px-3 py-1 rounded-lg text-sm">
+                      {villageCount} villages
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="2"
+                    max="35"
+                    value={villageCount}
+                    onChange={(e) => setVillageCount(parseInt(e.target.value))}
+                    className="w-full accent-primary"
+                  />
+                  <div className="flex justify-between text-xs text-muted-foreground px-1">
+                    <span>2</span>
+                    <span>35</span>
+                  </div>
+                </div>
 
-            {/* Error */}
-            {error && (
-              <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm font-medium flex items-start gap-3">
-                <div className="mt-0.5 font-bold shrink-0">!</div>
-                <div>Erreur lors de la génération. {(error as any)?.message || 'Veuillez réessayer.'}</div>
-              </div>
+                {/* Algorithme Toggle */}
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-foreground/80 ml-1">Algorithme de tracé</label>
+                  <div className="flex bg-secondary/50 p-1.5 rounded-xl border border-border/50">
+                    <button
+                      onClick={() => setMode('logical')}
+                      className={cn(
+                        "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
+                        mode === 'logical'
+                          ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      Logique (Proximité)
+                    </button>
+                    <button
+                      onClick={() => setMode('random')}
+                      className={cn(
+                        "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
+                        mode === 'random'
+                          ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                          : "text-muted-foreground hover:text-foreground"
+                      )}
+                    >
+                      Aléatoire
+                    </button>
+                  </div>
+                </div>
+
+                {error && (
+                  <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm font-medium flex items-start gap-3">
+                    <div className="mt-0.5 font-bold shrink-0">!</div>
+                    <div>Erreur lors de la génération. {(error as any)?.message || 'Veuillez réessayer.'}</div>
+                  </div>
+                )}
+
+                <button
+                  ref={generateBtnRef}
+                  onClick={handleGenerate}
+                  disabled={!canGenerate}
+                  className="w-full mt-2 group relative overflow-hidden px-6 py-4 rounded-xl font-bold text-white shadow-lg shadow-primary/25 bg-gradient-to-r from-primary to-primary/80 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-300"
+                >
+                  <div className="relative z-10 flex items-center justify-center gap-2">
+                    {isGenerating ? (
+                      <><Loader2 className="w-5 h-5 animate-spin" />Génération en cours...</>
+                    ) : (
+                      <><MapIcon className="w-5 h-5 group-hover:rotate-12 transition-transform" />Générer la tournée</>
+                    )}
+                  </div>
+                </button>
+              </>
             )}
 
-            {/* Generate Button */}
-            <button
-              ref={generateBtnRef}
-              onClick={handleGenerate}
-              disabled={!canGenerate}
-              className="w-full mt-2 group relative overflow-hidden px-6 py-4 rounded-xl font-bold text-white shadow-lg shadow-primary/25 bg-gradient-to-r from-primary to-primary/80 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-300"
-            >
-              <div className="relative z-10 flex items-center justify-center gap-2">
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                    Génération en cours...
-                  </>
-                ) : (
-                  <>
-                    <MapIcon className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-                    Générer la tournée
-                  </>
+            {/* ── Mode Manuel ── */}
+            {routeInputMode === 'manual' && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold text-foreground/80 flex items-center gap-1.5">
+                      <ListOrdered className="w-4 h-4 text-primary" />
+                      Étapes à visiter
+                    </label>
+                    <span className="text-xs text-muted-foreground">{manualWaypoints.filter(w => w.trim()).length} / {manualWaypoints.length} renseignées</span>
+                  </div>
+
+                  {/* Waypoint list */}
+                  <div className="flex flex-col gap-2">
+                    <AnimatePresence initial={false}>
+                      {manualWaypoints.map((wp, i) => (
+                        <motion.div
+                          key={i}
+                          initial={{ opacity: 0, height: 0, y: -6 }}
+                          animate={{ opacity: 1, height: 'auto', y: 0 }}
+                          exit={{ opacity: 0, height: 0, y: -6 }}
+                          transition={{ duration: 0.18 }}
+                          className="flex items-center gap-2"
+                        >
+                          <div className="flex items-center gap-2 flex-1 relative">
+                            <div className={cn(
+                              "w-6 h-6 shrink-0 rounded-full flex items-center justify-center text-[10px] font-bold border-2",
+                              i === 0 && selectedCommune ? "bg-primary text-white border-primary/30" : "bg-white text-muted-foreground border-border"
+                            )}>
+                              {i === 0 && selectedCommune ? '⚑' : i + 1}
+                            </div>
+                            <input
+                              type="text"
+                              value={wp}
+                              onChange={e => updateWaypoint(i, e.target.value)}
+                              onKeyDown={e => { if (e.key === 'Enter' && i === manualWaypoints.length - 1) addWaypoint(); }}
+                              placeholder={i === 0 && selectedCommune ? selectedCommune + ' (départ)' : `Ville ${i + 1}…`}
+                              className="flex-1 rounded-xl border-2 border-transparent bg-secondary/60 focus:border-primary/50 focus:bg-white focus:ring-4 focus:ring-primary/10 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 outline-none transition-all"
+                            />
+                          </div>
+                          <button
+                            onClick={() => removeWaypoint(i)}
+                            disabled={manualWaypoints.length === 1}
+                            className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </motion.div>
+                      ))}
+                    </AnimatePresence>
+                  </div>
+
+                  {/* Add button */}
+                  <button
+                    onClick={addWaypoint}
+                    disabled={manualWaypoints.length >= 35}
+                    className="flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border-2 border-dashed border-border text-sm font-semibold text-muted-foreground hover:border-primary/50 hover:text-primary hover:bg-primary/5 disabled:opacity-40 disabled:cursor-not-allowed transition-all mt-1"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Ajouter une étape
+                  </button>
+                </div>
+
+                {selectedCommune && (
+                  <p className="text-xs text-muted-foreground bg-primary/5 border border-primary/10 rounded-lg px-3 py-2 flex items-center gap-1.5">
+                    <Flag className="w-3.5 h-3.5 text-primary shrink-0" />
+                    Départ fixe depuis <span className="font-bold text-primary">{selectedCommune}</span>
+                  </p>
                 )}
-              </div>
-            </button>
+
+                {manualError && (
+                  <div className="p-3 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive text-sm flex items-start gap-2">
+                    <X className="w-4 h-4 mt-0.5 shrink-0" />
+                    {manualError}
+                  </div>
+                )}
+
+                <button
+                  ref={generateBtnRef}
+                  onClick={handleManualGenerate}
+                  disabled={!canManualGenerate}
+                  className="w-full mt-1 group relative overflow-hidden px-6 py-4 rounded-xl font-bold text-white shadow-lg shadow-primary/25 bg-gradient-to-r from-primary to-primary/80 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-300"
+                >
+                  <div className="relative z-10 flex items-center justify-center gap-2">
+                    {isManualGenerating ? (
+                      <><Loader2 className="w-5 h-5 animate-spin" />Optimisation en cours...</>
+                    ) : (
+                      <><Route className="w-5 h-5 group-hover:scale-110 transition-transform" />Optimiser l'itinéraire</>
+                    )}
+                  </div>
+                </button>
+
+                {/* Manual results */}
+                <AnimatePresence>
+                  {manualRouteResult && manualRouteResult.stops.length > 0 && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 12 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      transition={{ duration: 0.3 }}
+                      className="flex flex-col gap-4 pt-4 border-t border-border/50"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                          <Route className="w-4 h-4 text-primary" />
+                          Itinéraire optimisé
+                        </h4>
+                        <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg">
+                          {manualRouteResult.totalDistance} km
+                        </span>
+                      </div>
+
+                      {manualRouteResult.unmatched.length > 0 && (
+                        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3">
+                          <p className="text-xs font-bold text-amber-700 mb-1.5">Communes non trouvées :</p>
+                          <div className="flex flex-wrap gap-1">
+                            {manualRouteResult.unmatched.map((n, i) => (
+                              <span key={i} className="text-xs px-2 py-0.5 bg-amber-100 text-amber-700 rounded-md border border-amber-200">{n}</span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {manualRouteResult.stops.map((stop, i) => (
+                          <div key={i} className="flex items-center gap-3 bg-white border border-border/60 rounded-xl px-3 py-2.5 shadow-sm">
+                            <div className={cn(
+                              "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 shrink-0",
+                              i === 0 ? "bg-primary text-white border-white" :
+                              i === manualRouteResult.stops.length - 1 ? "bg-sky-500 text-white border-white" :
+                              "bg-white text-gray-600 border-gray-200"
+                            )}>
+                              {i === 0 ? '⚑' : i === manualRouteResult.stops.length - 1 ? '★' : stop.order}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-semibold truncate">{stop.name}</div>
+                              {stop.status === 'fuzzy' && stop.originalInput !== stop.name && (
+                                <div className="text-xs text-muted-foreground truncate">← {stop.originalInput}</div>
+                              )}
+                            </div>
+                            <span className={cn(
+                              "text-xs px-2 py-0.5 rounded-md font-medium shrink-0 border",
+                              stop.status === 'matched' ? "bg-emerald-50 text-emerald-700 border-emerald-200" :
+                              "bg-amber-50 text-amber-700 border-amber-200"
+                            )}>
+                              {stop.status === 'matched' ? 'Exact' : 'Approx.'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button
+                        onClick={() => { setManualRouteResult(null); setManualWaypoints(['', '']); setManualError(null); }}
+                        className="flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold text-muted-foreground border-2 border-dashed border-border hover:border-primary/30 hover:text-primary hover:bg-primary/5 transition-all"
+                      >
+                        <X className="w-4 h-4" />
+                        Réinitialiser
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </>
+            )}
           </div>
 
           {/* Results */}
@@ -662,8 +895,12 @@ export default function RouteGenerator() {
       {/* ── Map — toujours visible ── */}
       <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
         <MapPanel
-          villages={routeData?.villages}
-          correctedStops={sidebarTab === 'correct' ? correctedResult?.stops : undefined}
+          villages={routeInputMode === 'auto' ? routeData?.villages : undefined}
+          correctedStops={
+            sidebarTab === 'correct' ? correctedResult?.stops :
+            (sidebarTab === 'generate' && routeInputMode === 'manual') ? manualRouteResult?.stops :
+            undefined
+          }
           onCommuneSelect={handleMapCommuneSelect}
         />
       </main>
