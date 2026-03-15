@@ -599,6 +599,16 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                                 <p className="text-[10px] text-muted-foreground mt-0.5 italic leading-tight line-clamp-2">{r.raisonnement}</p>
                               )}
                             </div>
+                            <button
+                              onClick={() => {
+                                setOptimizeResults(prev => { const n = { ...prev }; delete n[tour.id]; return n; });
+                                setSavedOptimizedIds(prev => { const s = new Set(prev); s.delete(tour.id); return s; });
+                              }}
+                              title="Fermer"
+                              className="w-5 h-5 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-black/10 transition-colors shrink-0"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
                           </div>
 
                           {/* Optimized stop list */}
@@ -698,6 +708,13 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                     ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     : <Sparkles className="w-3.5 h-3.5" />}
                   Rééquilibrer avec l'IA
+                </button>
+                <button
+                  onClick={() => { setCompareIds([]); setCompareMode(false); }}
+                  title="Fermer la comparaison"
+                  className="w-6 h-6 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
