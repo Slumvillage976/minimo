@@ -165,16 +165,20 @@ router.post("/correct-tour", async (req, res): Promise<void> => {
       messages: [
         {
           role: "user",
-          content: `Tu es un assistant expert en géographie française.
+          content: `Tu es un assistant expert en géographie française, spécialisé dans les noms de communes.
 
 Voici un texte brut contenant une liste de tournée (communes, villages, villes françaises).
-Le texte peut contenir des fautes de frappe, des abréviations, des codes postaux, des numéros de ligne, des adresses partielles ou d'autres informations non pertinentes.
+Le texte peut contenir des fautes de frappe, des abréviations, des codes postaux, des numéros de ligne ou d'autres informations non pertinentes.
 
-Extrait uniquement les noms de communes/villages/villes françaises de ce texte.
-Corrige les fautes d'orthographe évidentes.
-Ignore les doublons.
-Renvoie UNIQUEMENT un objet JSON valide avec un champ "communes" contenant un tableau de chaînes de caractères.
-Ne renvoie rien d'autre que le JSON.
+Ta mission :
+1. Extrais tous les noms de communes/villages/villes françaises.
+2. Corrige ACTIVEMENT les fautes d'orthographe, même légères (1-2 lettres), en t'appuyant sur :
+   - La cohérence géographique : les communes d'une même tournée sont souvent proches. Si tu identifies la région probable (ex: Aisne, Haute-Savoie…), corrige les noms vers des communes réelles de cette région.
+   - Les terminaisons françaises courantes : -ers, -iers, -ais, -eau, -ville, -court, -mont, etc.
+   - Exemple : si la liste contient "Vendeuil", "Essigny-le-Grand" (Aisne) et "Urvilliers", tu dois corriger "Urvilliers" → "Urvillers" (commune de l'Aisne, 02690), et non laisser une orthographe douteuse.
+3. Ne garde que les noms de communes (supprime codes postaux, numéros, rues, adresses).
+4. Ignore les doublons.
+5. Renvoie UNIQUEMENT un objet JSON valide : {"communes": ["Nom1", "Nom2", ...]}
 
 Texte à analyser:
 ---
