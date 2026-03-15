@@ -79,6 +79,39 @@ function normalize(s: string) {
 
 // Returns up to `limit` candidates for a given name, with similarity scores.
 // Exact match → score 1.0, starts-with → 0.85 + length penalty, trigram → raw score.
+// Nominatim fallback — only called when DB returns 0 results.
+// Handles communes déléguées, quartiers, lieux-dits, etc. unknown to our table.
+async function nominatimFallback(name: string): Promise<Candidate[]> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(name + ', France')}&format=json&addressdetails=1&limit=3&countrycodes=fr`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Minimo/1.0 (logistique-territoriale)' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return [];
+    const data: Array<{ lat: string; lon: string; name: string; address?: Record<string, string> }> = await res.json();
+    const candidates: Candidate[] = [];
+    for (const item of data) {
+      const addr = item.address ?? {};
+      if (addr.country_code && addr.country_code !== 'fr') continue;
+      const lat = parseFloat(item.lat);
+      const lng = parseFloat(item.lon);
+      if (isNaN(lat) || isNaN(lng)) continue;
+      candidates.push({
+        nom: item.name ?? name,
+        postalCode: addr.postcode ?? '',
+        lat,
+        lng,
+        score: 0.72,
+        status: 'fuzzy',
+      });
+    }
+    return candidates;
+  } catch {
+    return [];
+  }
+}
+
 async function geocodeCandidates(name: string, limit = 5): Promise<Candidate[]> {
   const sel = { nom: communesTable.nom, codePostal: communesTable.codePostal, lat: communesTable.lat, lng: communesTable.lng };
 
@@ -120,6 +153,13 @@ async function geocodeCandidates(name: string, limit = 5): Promise<Candidate[]> 
     if (!results.find(c => normalize(c.nom) === normalize(r.nom))) {
       results.push({ nom: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng, score: r.score, status: "fuzzy" });
     }
+  }
+
+  // 4. Nominatim fallback — only when DB found nothing at all
+  //    Handles communes déléguées, fusions récentes, lieux-dits…
+  if (results.length === 0) {
+    const nominatim = await nominatimFallback(name);
+    return nominatim;
   }
 
   return results;
