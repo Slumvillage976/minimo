@@ -44,10 +44,10 @@ router.post("/tours", async (req, res): Promise<void> => {
   res.status(201).json(tour);
 });
 
-// PUT /api/tours/:id — update name (rename)
+// PUT /api/tours/:id — rename or full update (stops + distance)
 router.put("/tours/:id", async (req, res): Promise<void> => {
   const id = parseInt(req.params.id, 10);
-  const { name } = req.body;
+  const { name, stops, totalDistance, stopCount } = req.body;
 
   if (!name?.trim()) {
     res.status(400).json({ error: "invalid_params", message: "Nom manquant." });
@@ -56,7 +56,11 @@ router.put("/tours/:id", async (req, res): Promise<void> => {
 
   const [tour] = await db
     .update(savedToursTable)
-    .set({ name: name.trim(), updatedAt: sql`NOW()` })
+    .set(
+      Array.isArray(stops)
+        ? { name: name.trim(), stops, totalDistance: totalDistance ?? 0, stopCount: stopCount ?? stops.length, updatedAt: sql`NOW()` }
+        : { name: name.trim(), updatedAt: sql`NOW()` }
+    )
     .where(eq(savedToursTable.id, id))
     .returning();
 
