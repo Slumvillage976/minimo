@@ -267,6 +267,20 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
     return orig !== curr;
   }, [localB, compareTours[1]?.id]);
 
+  // Diff sets — compared against the ORIGINAL tours (before any edits)
+  const origNamesA = useMemo(() => new Set(compareTours[0]?.stops.map(s => s.name) ?? []), [compareTours[0]?.id]);
+  const origNamesB = useMemo(() => new Set(compareTours[1]?.stops.map(s => s.name) ?? []), [compareTours[1]?.id]);
+  const currNamesA = useMemo(() => new Set(localA.map(s => s.name)), [localA]);
+  const currNamesB = useMemo(() => new Set(localB.map(s => s.name)), [localB]);
+  // Stops that are NEW in column A (arrived from B) → show green
+  const addedToA   = useMemo(() => new Set([...currNamesA].filter(n => !origNamesA.has(n))), [currNamesA, origNamesA]);
+  // Stops that LEFT column A (now in B) → show as red ghost in A
+  const removedFromA = useMemo(() => (compareTours[0]?.stops ?? []).filter(s => !currNamesA.has(s.name)), [currNamesA, compareTours[0]?.id]);
+  // Stops that are NEW in column B (arrived from A) → show green
+  const addedToB   = useMemo(() => new Set([...currNamesB].filter(n => !origNamesB.has(n))), [currNamesB, origNamesB]);
+  // Stops that LEFT column B (now in A) → show as red ghost in B
+  const removedFromB = useMemo(() => (compareTours[1]?.stops ?? []).filter(s => !currNamesB.has(s.name)), [currNamesB, compareTours[1]?.id]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-muted-foreground">
@@ -575,35 +589,65 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                 </div>
                 <div className="flex flex-col gap-0.5 px-2 pb-2 max-h-52 overflow-y-auto">
                   <AnimatePresence initial={false}>
-                    {localA.map((s, i) => (
-                      <motion.div
-                        key={`a-${s.name}-${i}`}
-                        layout
-                        initial={{ opacity: 0, x: -8 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -8, height: 0 }}
-                        transition={{ duration: 0.15 }}
-                        className="flex items-center gap-1.5 group bg-white/70 hover:bg-white rounded-lg px-2 py-1 border border-transparent hover:border-primary/10 transition-all"
-                      >
-                        <div className={cn(
-                          "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
-                          i === 0 ? "bg-primary text-white" : "bg-secondary text-muted-foreground"
-                        )}>
-                          {i === 0 ? '⚑' : i + 1}
-                        </div>
-                        <span className="flex-1 text-xs text-foreground font-medium truncate">{s.name}</span>
-                        <button
-                          onClick={() => transferAtoB(i)}
-                          disabled={localB.length === 0 && localA.length === 1}
-                          title="Transférer vers tournée 2"
-                          className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-emerald-600 hover:bg-emerald-50 transition-all disabled:opacity-30"
+                    {localA.map((s, i) => {
+                      const isNew = addedToA.has(s.name);
+                      return (
+                        <motion.div
+                          key={`a-${s.name}`}
+                          layout
+                          initial={{ opacity: 0, x: -8 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -8, height: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className={cn(
+                            "flex items-center gap-1.5 group rounded-lg px-2 py-1 border transition-all",
+                            isNew
+                              ? "bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                              : "bg-white/70 hover:bg-white border-transparent hover:border-primary/10"
+                          )}
                         >
-                          <ArrowRight className="w-3 h-3" />
-                        </button>
+                          <div className={cn(
+                            "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                            i === 0 ? "bg-primary text-white" : isNew ? "bg-emerald-500 text-white" : "bg-secondary text-muted-foreground"
+                          )}>
+                            {i === 0 ? '⚑' : i + 1}
+                          </div>
+                          <span className={cn(
+                            "flex-1 text-xs font-medium truncate",
+                            isNew ? "text-emerald-700 font-semibold" : "text-foreground"
+                          )}>{s.name}</span>
+                          {isNew && <span className="text-[9px] font-bold text-emerald-600 bg-emerald-100 px-1 rounded shrink-0">+</span>}
+                          <button
+                            onClick={() => transferAtoB(i)}
+                            disabled={localB.length === 0 && localA.length === 1}
+                            title="Transférer vers tournée 2"
+                            className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-emerald-600 hover:bg-emerald-50 transition-all disabled:opacity-30"
+                          >
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </motion.div>
+                      );
+                    })}
+                    {/* Ghost items — stops removed from this tour */}
+                    {removedFromA.map((s) => (
+                      <motion.div
+                        key={`a-removed-${s.name}`}
+                        layout
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.15 }}
+                        className="flex items-center gap-1.5 rounded-lg px-2 py-1 bg-red-50 border border-red-200"
+                      >
+                        <div className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 bg-red-200 text-red-600">
+                          −
+                        </div>
+                        <span className="flex-1 text-xs text-red-400 font-medium truncate line-through">{s.name}</span>
+                        <span className="text-[9px] font-bold text-red-400 bg-red-100 px-1 rounded shrink-0">−</span>
                       </motion.div>
                     ))}
                   </AnimatePresence>
-                  {localA.length === 0 && (
+                  {localA.length === 0 && removedFromA.length === 0 && (
                     <p className="text-[10px] text-muted-foreground/50 text-center py-3">Aucun arrêt</p>
                   )}
                 </div>
@@ -637,35 +681,65 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                 </div>
                 <div className="flex flex-col gap-0.5 px-2 pb-2 max-h-52 overflow-y-auto">
                   <AnimatePresence initial={false}>
-                    {localB.map((s, i) => (
-                      <motion.div
-                        key={`b-${s.name}-${i}`}
-                        layout
-                        initial={{ opacity: 0, x: 8 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: 8, height: 0 }}
-                        transition={{ duration: 0.15 }}
-                        className="flex items-center gap-1.5 group bg-white/70 hover:bg-white rounded-lg px-2 py-1 border border-transparent hover:border-emerald-200 transition-all"
-                      >
-                        <button
-                          onClick={() => transferBtoA(i)}
-                          disabled={localA.length === 0 && localB.length === 1}
-                          title="Transférer vers tournée 1"
-                          className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-all disabled:opacity-30"
+                    {localB.map((s, i) => {
+                      const isNew = addedToB.has(s.name);
+                      return (
+                        <motion.div
+                          key={`b-${s.name}`}
+                          layout
+                          initial={{ opacity: 0, x: 8 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 8, height: 0 }}
+                          transition={{ duration: 0.15 }}
+                          className={cn(
+                            "flex items-center gap-1.5 group rounded-lg px-2 py-1 border transition-all",
+                            isNew
+                              ? "bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                              : "bg-white/70 hover:bg-white border-transparent hover:border-emerald-200"
+                          )}
                         >
-                          <ArrowLeft className="w-3 h-3" />
-                        </button>
-                        <div className={cn(
-                          "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
-                          i === 0 ? "bg-emerald-500 text-white" : "bg-secondary text-muted-foreground"
-                        )}>
-                          {i === 0 ? '⚑' : i + 1}
+                          <button
+                            onClick={() => transferBtoA(i)}
+                            disabled={localA.length === 0 && localB.length === 1}
+                            title="Transférer vers tournée 1"
+                            className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-all disabled:opacity-30"
+                          >
+                            <ArrowLeft className="w-3 h-3" />
+                          </button>
+                          {isNew && <span className="text-[9px] font-bold text-emerald-600 bg-emerald-100 px-1 rounded shrink-0">+</span>}
+                          <div className={cn(
+                            "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                            i === 0 ? "bg-emerald-500 text-white" : isNew ? "bg-emerald-500 text-white" : "bg-secondary text-muted-foreground"
+                          )}>
+                            {i === 0 ? '⚑' : i + 1}
+                          </div>
+                          <span className={cn(
+                            "flex-1 text-xs font-medium truncate",
+                            isNew ? "text-emerald-700 font-semibold" : "text-foreground"
+                          )}>{s.name}</span>
+                        </motion.div>
+                      );
+                    })}
+                    {/* Ghost items — stops removed from this tour */}
+                    {removedFromB.map((s) => (
+                      <motion.div
+                        key={`b-removed-${s.name}`}
+                        layout
+                        initial={{ opacity: 0 }}
+                        animate={{ opacity: 1 }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={{ duration: 0.15 }}
+                        className="flex items-center gap-1.5 rounded-lg px-2 py-1 bg-red-50 border border-red-200"
+                      >
+                        <span className="text-[9px] font-bold text-red-400 bg-red-100 px-1 rounded shrink-0">−</span>
+                        <div className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 bg-red-200 text-red-600">
+                          −
                         </div>
-                        <span className="flex-1 text-xs text-foreground font-medium truncate">{s.name}</span>
+                        <span className="flex-1 text-xs text-red-400 font-medium truncate line-through">{s.name}</span>
                       </motion.div>
                     ))}
                   </AnimatePresence>
-                  {localB.length === 0 && (
+                  {localB.length === 0 && removedFromB.length === 0 && (
                     <p className="text-[10px] text-muted-foreground/50 text-center py-3">Aucun arrêt</p>
                   )}
                 </div>
