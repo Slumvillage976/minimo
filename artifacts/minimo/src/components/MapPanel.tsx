@@ -368,6 +368,75 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
   );
 }
 
+// ── RoadTourLine — full tour route via OSRM multi-waypoint ──────────────────
+// One single OSRM call with all stops as waypoints for efficiency & accuracy.
+interface RoadTourLineProps {
+  stops: Array<{ lat: number; lng: number; order: number }>;
+  color: string;
+}
+
+function RoadTourLine({ stops, color }: RoadTourLineProps) {
+  const [routePts, setRoutePts] = useState<[number, number][] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const sorted = useMemo(() => [...stops].sort((a, b) => a.order - b.order), [stops]);
+
+  // Cache key = comma-joined rounded coords (precision 4 ≈ 11m)
+  const cacheKey = useMemo(
+    () => 'tour:' + sorted.map(s => `${s.lng.toFixed(4)},${s.lat.toFixed(4)}`).join(';'),
+    [sorted]
+  );
+
+  // Straight-line fallback
+  const fallback = useMemo<[number, number][]>(
+    () => sorted.map(s => [s.lat, s.lng]),
+    [sorted]
+  );
+
+  useEffect(() => {
+    if (sorted.length < 2) { setRoutePts(null); setLoading(false); return; }
+
+    const cached = osrmCache.get(cacheKey);
+    if (cached) { setRoutePts(cached); setLoading(false); return; }
+
+    setLoading(true);
+    const coords = sorted.map(s => `${s.lng.toFixed(5)},${s.lat.toFixed(5)}`).join(';');
+    const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
+
+    fetch(url)
+      .then(r => r.json())
+      .then(data => {
+        const raw = data?.routes?.[0]?.geometry?.coordinates;
+        if (raw) {
+          const pts: [number, number][] = raw.map(([lng, lat]: [number, number]) => [lat, lng]);
+          osrmCache.set(cacheKey, pts);
+          setRoutePts(pts);
+        } else {
+          setRoutePts(fallback);
+        }
+      })
+      .catch(() => setRoutePts(fallback))
+      .finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
+
+  const displayPts = routePts ?? fallback;
+
+  return (
+    <Polyline
+      positions={displayPts}
+      pathOptions={{
+        color,
+        weight: loading ? 2 : 3,
+        opacity: loading ? 0.35 : 0.65,
+        dashArray: loading ? '4 8' : undefined,
+        lineJoin: 'round',
+        lineCap: 'round',
+      }}
+    />
+  );
+}
+
 // ── OSRM exclude param by road type ─────────────────────────────────────────
 const ROAD_TYPE_EXCLUDE: Record<string, string> = {
   autoroute:      '',              // no exclusions — router may use motorways
@@ -1036,15 +1105,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
   const [selectedCorrected, setSelectedCorrected] = useState<CorrectedStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
 
-  const polylinePositions = useMemo(
-    () => villages?.map((v) => [v.lat, v.lng] as [number, number]) ?? [],
-    [villages]
-  );
-
-  const correctedPositions = useMemo(
-    () => correctedStops?.map((s) => [s.lat, s.lng] as [number, number]) ?? [],
-    [correctedStops]
-  );
+  // (polyline positions now computed inside RoadTourLine via sorted stops)
 
   useEffect(() => { setSelectedVillage(null); setSelectedCorrected(null); }, [villages, correctedStops]);
 
@@ -1101,13 +1162,10 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
         <ZoomControls villages={villages} />
         <RelayLayer />
 
-        {/* Normal generated route */}
+        {/* Normal generated route — real road routing via OSRM */}
         {villages && villages.length > 0 && (
           <>
-            <Polyline
-              positions={polylinePositions}
-              pathOptions={{ color: '#16a34a', weight: 3, opacity: 0.55, dashArray: '8 6', lineJoin: 'round', lineCap: 'round' }}
-            />
+            <RoadTourLine stops={villages} color="#16a34a" />
             {villages.map((village) => (
               <Marker
                 key={`${village.postalCode}-${village.order}`}
@@ -1124,13 +1182,10 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
           </>
         )}
 
-        {/* Corrected tour stops */}
+        {/* Corrected tour stops — real road routing via OSRM */}
         {correctedStops && correctedStops.length > 0 && (
           <>
-            <Polyline
-              positions={correctedPositions}
-              pathOptions={{ color: correctedTourInfo ? '#059669' : '#7c3aed', weight: 3, opacity: 0.6, dashArray: '8 6', lineJoin: 'round', lineCap: 'round' }}
-            />
+            <RoadTourLine stops={correctedStops} color={correctedTourInfo ? '#059669' : '#7c3aed'} />
             {correctedStops.map((stop, i) => (
               <Marker
                 key={`corrected-${stop.postalCode}-${i}`}
