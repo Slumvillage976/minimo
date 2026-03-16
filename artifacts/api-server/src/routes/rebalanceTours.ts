@@ -170,12 +170,16 @@ function enforceBalance(
   return { larger, smaller };
 }
 
+interface Depot { name: string; lat: number; lng: number; }
+
 router.post("/tours/rebalance", async (req, res) => {
-  const { stopsA, stopsB, nameA, nameB } = req.body as {
+  const { stopsA, stopsB, nameA, nameB, depotA, depotB } = req.body as {
     stopsA: Stop[];
     stopsB: Stop[];
     nameA: string;
     nameB: string;
+    depotA?: Depot | null;
+    depotB?: Depot | null;
   };
 
   if (!Array.isArray(stopsA) || !Array.isArray(stopsB)) {
@@ -216,8 +220,8 @@ router.post("/tours/rebalance", async (req, res) => {
           content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles officielles de substitution.
 
 TOURNÉES :
-- "${nameA}" (A) : actuellement ${stopsA.length} arrêts
-- "${nameB}" (B) : actuellement ${stopsB.length} arrêts
+- "${nameA}" (A) : actuellement ${stopsA.length} arrêts${depotA ? ` — Dépôt : ${depotA.name} (lat=${depotA.lat.toFixed(4)}, lng=${depotA.lng.toFixed(4)})` : ''}
+- "${nameB}" (B) : actuellement ${stopsB.length} arrêts${depotB ? ` — Dépôt : ${depotB.name} (lat=${depotB.lat.toFixed(4)}, lng=${depotB.lng.toFixed(4)})` : ''}
 - Total à redistribuer : ${total} arrêts
 
 ARRÊTS (avec origine et coordonnées GPS) :

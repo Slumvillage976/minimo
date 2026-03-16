@@ -8,6 +8,21 @@ export interface SavedStop {
   order: number;
 }
 
+export interface TourDepot {
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
+export interface TourEndPoint {
+  type: 'depot' | 'other';
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
 export const savedToursTable = pgTable("saved_tours", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -17,6 +32,8 @@ export const savedToursTable = pgTable("saved_tours", {
   stopCount: integer("stop_count").notNull().default(0),
   region: text("region"),
   department: text("department"),
+  depot: jsonb("depot").$type<TourDepot | null>().default(null),
+  endPoint: jsonb("end_point").$type<TourEndPoint | null>().default(null),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

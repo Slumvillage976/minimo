@@ -28,6 +28,8 @@ import {
   ChevronDown,
   Plus,
   Search,
+  Home,
+  CornerDownRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -41,6 +43,21 @@ export interface SavedStop {
   order: number;
 }
 
+export interface TourDepot {
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
+export interface TourEndPoint {
+  type: 'depot' | 'other';
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
 export interface SavedTour {
   id: number;
   name: string;
@@ -50,6 +67,8 @@ export interface SavedTour {
   stopCount: number;
   region?: string | null;
   department?: string | null;
+  depot?: TourDepot | null;
+  endPoint?: TourEndPoint | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -369,6 +388,8 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
           stopsB: localB,
           nameA: compareTours[0].name,
           nameB: compareTours[1].name,
+          depotA: compareTours[0].depot ?? null,
+          depotB: compareTours[1].depot ?? null,
         }),
       });
       if (!res.ok) throw new Error('API error');
@@ -608,6 +629,16 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                       {(tour.region || tour.department) && (
                         <span className="text-[10px] text-muted-foreground flex items-center gap-0.5">
                           <MapPin className="w-3 h-3" /> {tour.department || tour.region}
+                        </span>
+                      )}
+                      {tour.depot && (
+                        <span className="text-[10px] text-amber-600 font-medium flex items-center gap-0.5 bg-amber-50 px-1.5 py-0.5 rounded-md border border-amber-200">
+                          <Home className="w-3 h-3" /> {tour.depot.name}
+                        </span>
+                      )}
+                      {tour.endPoint && tour.endPoint.type === 'other' && (
+                        <span className="text-[10px] text-sky-600 font-medium flex items-center gap-0.5 bg-sky-50 px-1.5 py-0.5 rounded-md border border-sky-200">
+                          <CornerDownRight className="w-3 h-3" /> {tour.endPoint.name}
                         </span>
                       )}
                     </div>

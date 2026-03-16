@@ -1,0 +1,196 @@
+Contexte neutre à injecter dans Replit — Minimo v1
+1. Finalité du produit
+Minimo v1 est un système de planification logistique territoriale destiné à générer, structurer et optimiser des tournées de livraison à partir d’une liste de localités à desservir.
+Le système ne doit pas seulement produire un ordre de passage. Il doit aussi :
+organiser les villages ou communes en tournées cohérentes,
+identifier les pôles logistiques utiles,
+réduire les détours et les zigzags,
+tenir compte des axes routiers dominants,
+permettre un retour au dépôt ou une fin de tournée sur un point différent selon la configuration choisie.
+Le système doit rester générique et neutre. Les noms de villes utilisés dans les exemples ne doivent jamais être considérés comme des règles fixes du moteur.
+2. Définitions opérationnelles corrigées
+Dépôt
+Le dépôt est le point réel de départ du chauffeur ou le point de départ administratif de la tournée.
+Il peut être situé hors de la zone de tournée.
+Exemple neutre :
+un chauffeur part d’une ville A, située hors de la zone desservie.
+Hub
+Le hub est le premier pôle logistique structurant à l’intérieur de la zone de tournée.
+Il sert de point d’ancrage pour organiser les villages du secteur.
+Le hub :
+n’est pas obligatoirement le point de départ réel,
+correspond à la centralité locale de la tournée,
+structure la logique d’agencement territorial.
+Exemple :
+si la tournée concerne une zone autour de Beautor, et que le chauffeur part de Reims, alors :
+dépôt = Reims
+hub = Beautor
+Point relais
+Le point relais est un point de desserte ou de regroupement secondaire dans la zone.
+Il permet de raccrocher des localités voisines ou des livraisons isolées à une structure de tournée cohérente.
+Le point relais :
+n’est pas un hub,
+n’est pas nécessairement un dépôt,
+sert d’appui logistique intermédiaire.
+Village satellite
+Une commune ou localité rattachée à un hub ou à un point relais, selon la logique de proximité et de corridor.
+Corridor
+Un corridor est un axe logique de déplacement regroupant plusieurs localités selon :
+leur proximité spatiale,
+leur continuité routière,
+leur orientation générale,
+la fluidité du parcours.
+Le corridor n’est pas forcément une seule route.
+C’est un couloir logistique construit à partir d’un enchaînement cohérent de routes départementales, nationales, rocades ou autoroutes.
+Un corridor permet :
+d’éviter les zigzags,
+de limiter les doubles passages,
+de créer des tournées lisibles pour le chauffeur,
+de segmenter une grande tournée en blocs cohérents.
+3. Principes fonctionnels de Minimo v1
+Le moteur doit pouvoir :
+recevoir une liste brute de localités,
+détecter les regroupements géographiques naturels,
+identifier un ou plusieurs hubs internes à la zone,
+repérer les points relais utiles,
+créer des corridors de desserte,
+générer une ou plusieurs tournées sans chevauchement,
+ordonner les arrêts selon une logique terrain réaliste,
+produire un livrable exploitable sur carte ou GPS.
+4. Règles métier générales
+4.1 Séparation dépôt / hub
+Le système doit toujours distinguer :
+le dépôt de départ
+le hub de la tournée
+Ces deux notions ne doivent jamais être fusionnées automatiquement.
+4.2 Non-chevauchement
+Une localité ne doit appartenir qu’à une seule tournée active, sauf cas d’exception explicitement autorisé.
+4.3 Cohérence territoriale
+Une tournée doit couvrir un bassin logique, et non un simple assemblage de communes proches à vol d’oiseau.
+4.4 Priorité aux corridors
+L’ordre d’une tournée doit d’abord être construit selon les corridors logistiques, puis raffiné à l’intérieur de chaque corridor.
+4.5 Retour ou fin de tournée configurable
+Le moteur doit permettre plusieurs modes :
+circulaire : dépôt → zone → retour dépôt
+linéaire : dépôt → zone → fin sur un autre point
+circulaire dirigée : logique de boucle progressive orientée vers une sortie ou un retour
+corridor dirigé : traversée structurée d’un axe sans retour arrière
+5. Logique des corridors à intégrer
+Corridor principal
+Axe structurant majeur de la tournée.
+Il relie :
+le dépôt ou point d’entrée,
+le hub principal,
+les sous-zones de desserte.
+Corridor secondaire
+Axe complémentaire utilisé pour :
+raccorder un point relais,
+desservir une sous-zone,
+refermer une boucle,
+rejoindre le point de sortie ou de retour.
+Corridor de sortie
+Axe utilisé pour :
+revenir au dépôt,
+sortir vers un autre hub,
+terminer la tournée sur le point final prévu.
+Le corridor de sortie est important dans les tournées non circulaires.
+6. Logique algorithmique attendue
+Le système doit utiliser une approche en plusieurs étapes :
+Étape 1 — Normalisation des entrées
+Nettoyer la liste des localités :
+suppression des doublons,
+correction des noms,
+rattachement des métadonnées si disponibles.
+Étape 2 — Clustering territorial
+Créer des groupes naturels de localités selon :
+la proximité,
+les axes routiers,
+la continuité spatiale.
+Étape 3 — Détection des hubs
+Dans chaque cluster, identifier la localité la plus structurante :
+centralité locale,
+connectivité,
+capacité à servir de pivot.
+Étape 4 — Détection des points relais
+Repérer les points secondaires utiles pour absorber les écarts ou structurer une sous-zone.
+Étape 5 — Construction des corridors
+Définir les couloirs principaux et secondaires :
+entrée de zone,
+desserte interne,
+sortie ou retour.
+Étape 6 — Génération des tournées
+Créer une ou plusieurs tournées complètes selon le mode choisi :
+circulaire,
+linéaire,
+circulaire dirigée,
+corridor dirigé.
+Étape 7 — Ordonnancement final
+Optimiser l’ordre des arrêts dans chaque tournée :
+réduire le temps,
+réduire la distance,
+supprimer les retours arrière inutiles,
+maintenir une lecture terrain simple.
+7. Exemples uniquement illustratifs
+Les cas suivants sont des exemples. Ils ne doivent pas être codés comme règles fixes.
+Exemple 1
+dépôt = Reims
+hub de tournée = Beautor
+mode = circulaire avec retour dépôt
+Interprétation :
+Reims n’est pas le hub,
+Beautor est le premier pôle structurant dans la zone.
+Exemple 2
+dépôt = Reims
+hub de tournée = Tergnier
+mode = linéaire dirigé
+fin de tournée = Tergnier
+Interprétation :
+la tournée est orientée vers le hub final,
+pas de retour automatique au dépôt.
+Exemple 3
+dépôt = ville extérieure
+hub de tournée = localité centrale de la zone
+sortie = autre ville finale
+Interprétation :
+le moteur doit être capable de gérer des tournées multi-points sans confondre dépôt, hub et point final.
+8. Sorties attendues du moteur
+Le moteur doit pouvoir produire :
+Sortie de planification
+liste des tournées générées,
+dépôt,
+hub,
+points relais,
+localités rattachées,
+type de tournée,
+corridor principal,
+corridor secondaire,
+point final.
+Sortie de navigation
+ordre des arrêts,
+segments exploitables pour Google Maps,
+segments exploitables pour Waze si nécessaire,
+possibilité de découpage en sous-liens si trop de points.
+Sortie de contrôle
+villages non affectés,
+conflits de chevauchement,
+tournées trop longues,
+points isolés à traiter.
+9. Ce que Minimo v1 ne doit pas faire
+confondre dépôt et hub,
+attribuer une commune à deux tournées sans justification,
+créer des tournées uniquement sur la base de la distance brute,
+ignorer les corridors,
+surcharger une tournée si une segmentation plus logique est possible.
+10. Résumé conceptuel court
+Minimo v1 est un générateur neutre de tournées territoriales.
+Il sépare clairement :
+dépôt = point réel de départ,
+hub = pôle central dans la zone,
+point relais = appui secondaire,
+corridor = axe logistique de desserte.
+Le moteur doit générer des tournées cohérentes à partir d’une simple liste de localités, en s’appuyant sur :
+le clustering géographique,
+la centralité locale,
+les corridors routiers,
+l’ordonnancement anti-zigzag,
+et le choix d’un type de tournée adapté.

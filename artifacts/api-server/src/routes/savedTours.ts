@@ -24,7 +24,7 @@ router.get("/tours", async (req, res): Promise<void> => {
 
 // POST /api/tours — save a new tour
 router.post("/tours", async (req, res): Promise<void> => {
-  const { name, mode, stops, totalDistance, stopCount, region, department } = req.body;
+  const { name, mode, stops, totalDistance, stopCount, region, department, depot, endPoint } = req.body;
 
   if (!name?.trim() || !mode || !Array.isArray(stops)) {
     res.status(400).json({ error: "invalid_params", message: "Paramètres manquants." });
@@ -39,6 +39,8 @@ router.post("/tours", async (req, res): Promise<void> => {
     stopCount: stopCount ?? stops.length,
     region: region ?? null,
     department: department ?? null,
+    depot: depot ?? null,
+    endPoint: endPoint ?? null,
   }).returning();
 
   res.status(201).json(tour);
@@ -47,7 +49,7 @@ router.post("/tours", async (req, res): Promise<void> => {
 // PUT /api/tours/:id — rename or full update (stops + distance)
 router.put("/tours/:id", async (req, res): Promise<void> => {
   const id = parseInt(req.params.id, 10);
-  const { name, stops, totalDistance, stopCount } = req.body;
+  const { name, stops, totalDistance, stopCount, depot, endPoint } = req.body;
 
   if (!name?.trim()) {
     res.status(400).json({ error: "invalid_params", message: "Nom manquant." });
@@ -58,7 +60,7 @@ router.put("/tours/:id", async (req, res): Promise<void> => {
     .update(savedToursTable)
     .set(
       Array.isArray(stops)
-        ? { name: name.trim(), stops, totalDistance: totalDistance ?? 0, stopCount: stopCount ?? stops.length, updatedAt: sql`NOW()` }
+        ? { name: name.trim(), stops, totalDistance: totalDistance ?? 0, stopCount: stopCount ?? stops.length, depot: depot ?? null, endPoint: endPoint ?? null, updatedAt: sql`NOW()` }
         : { name: name.trim(), updatedAt: sql`NOW()` }
     )
     .where(eq(savedToursTable.id, id))

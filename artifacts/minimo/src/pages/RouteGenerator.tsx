@@ -21,6 +21,9 @@ import {
   Pencil,
   Bookmark,
   BookmarkCheck,
+  Home,
+  CornerDownRight,
+  RotateCcw,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -31,7 +34,7 @@ import {
 import { MapPanel, type SelectedMapCommune, type TourInfo } from '@/components/MapPanel';
 import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
 import { SavedToursPanel, type SavedTour, type SavedStop } from '@/components/SavedToursPanel';
-import { saveTourToApi } from '@/lib/tourApi';
+import { saveTourToApi, type TourDepot, type TourEndPoint } from '@/lib/tourApi';
 import { cn } from '@/lib/utils';
 import type { GenerateRouteRequestMode, Commune, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 
@@ -296,6 +299,9 @@ export default function RouteGenerator() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [isManualGenerating, setIsManualGenerating] = useState(false);
   const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
+  // Depot + end-of-tour state
+  const [tourEndType, setTourEndType] = useState<'depot' | 'other'>('depot');
+  const [selectedEndCommune, setSelectedEndCommune] = useState<string>('');
   // Saved tours state
   const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
   const [rebalanceMapData, setRebalanceMapData] = useState<{
@@ -426,6 +432,40 @@ export default function RouteGenerator() {
   const canManualGenerate = manualWaypoints.some(w => w.trim()) && !isManualGenerating;
   const isLoadingFromMap = !!pendingCommune;
 
+  // Depot derived from selected commune + communes data
+  const depotData = useMemo<TourDepot | null>(() => {
+    if (!selectedCommune || !communesData) return null;
+    const c = communesData.communes.find(c => c.nom === selectedCommune);
+    if (!c) return null;
+    return { name: c.nom, postalCode: c.codePostal, lat: c.lat, lng: c.lng };
+  }, [selectedCommune, communesData]);
+
+  // End commune derived from selectedEndCommune + communes data
+  const endCommuneData = useMemo<TourDepot | null>(() => {
+    if (tourEndType === 'depot') return depotData;
+    if (!selectedEndCommune || !communesData) return null;
+    const c = communesData.communes.find(c => c.nom === selectedEndCommune);
+    if (!c) return null;
+    return { name: c.nom, postalCode: c.codePostal, lat: c.lat, lng: c.lng };
+  }, [tourEndType, selectedEndCommune, communesData, depotData]);
+
+  // Effective end point for saving and map display
+  const effectiveEndPoint = useMemo<TourEndPoint | null>(() => {
+    const src = tourEndType === 'depot' ? depotData : endCommuneData;
+    if (!src) return null;
+    return { type: tourEndType, name: src.name, postalCode: src.postalCode, lat: src.lat, lng: src.lng };
+  }, [tourEndType, depotData, endCommuneData]);
+
+  // Return distance to add when tourEndType === 'depot'
+  const returnDistKm = useMemo<number>(() => {
+    if (!effectiveEndPoint) return 0;
+    const lastAuto = routeData?.villages?.length ? routeData.villages[routeData.villages.length - 1] : null;
+    const lastManual = manualRouteResult?.stops?.length ? manualRouteResult.stops[manualRouteResult.stops.length - 1] : null;
+    const last = lastAuto ?? lastManual;
+    if (!last) return 0;
+    return Math.round(hav(last.lat, last.lng, effectiveEndPoint.lat, effectiveEndPoint.lng) * 10) / 10;
+  }, [effectiveEndPoint, routeData, manualRouteResult]);
+
   return (
     <div className="flex flex-col-reverse lg:flex-row h-[100svh] w-full overflow-hidden bg-background">
 
@@ -542,6 +582,8 @@ export default function RouteGenerator() {
                     mode: 'corrected',
                     stops: correctedResult.stops.map(s => ({ name: s.name, postalCode: s.postalCode ?? '', lat: s.lat, lng: s.lng, order: s.order })),
                     totalDistance: correctedResult.totalDistance,
+                    depot: depotData ?? null,
+                    endPoint: effectiveEndPoint ?? null,
                   });
                 });
               } : undefined}
@@ -653,12 +695,13 @@ export default function RouteGenerator() {
               </div>
             </div>
 
-            {/* Commune — barre de recherche */}
+            {/* Commune — dépôt livreur */}
             <div className="space-y-2">
-              <label className="text-sm font-semibold text-foreground/80 ml-1">
-                Point de départ
+              <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
+                <Home className="w-3.5 h-3.5 text-amber-500" />
+                Dépôt livreur
                 {communesData && (
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  <span className="ml-1 text-xs font-normal text-muted-foreground">
                     ({communesData.communes.length} communes)
                   </span>
                 )}
@@ -762,6 +805,57 @@ export default function RouteGenerator() {
                       Aléatoire
                     </button>
                   </div>
+                </div>
+
+                {/* Fin de tournée */}
+                <div className="space-y-2">
+                  <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
+                    <CornerDownRight className="w-3.5 h-3.5 text-sky-500" />
+                    Fin de tournée
+                  </label>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setTourEndType('depot')}
+                      className={cn(
+                        "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
+                        tourEndType === 'depot'
+                          ? "bg-amber-50 border-amber-400 text-amber-700"
+                          : "border-border text-muted-foreground hover:border-amber-200 hover:text-amber-700"
+                      )}
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Retour au dépôt
+                    </button>
+                    <button
+                      onClick={() => setTourEndType('other')}
+                      className={cn(
+                        "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
+                        tourEndType === 'other'
+                          ? "bg-sky-50 border-sky-400 text-sky-700"
+                          : "border-border text-muted-foreground hover:border-sky-200 hover:text-sky-700"
+                      )}
+                    >
+                      <CornerDownRight className="w-3.5 h-3.5" />
+                      Autre ville
+                    </button>
+                  </div>
+                  {tourEndType === 'other' && (
+                    <div className="mt-1">
+                      <CommuneSearch
+                        communes={communesData?.communes ?? []}
+                        value={selectedEndCommune}
+                        onChange={setSelectedEndCommune}
+                        disabled={!selectedDept}
+                        isLoading={isLoadingCommunes}
+                      />
+                    </div>
+                  )}
+                  {tourEndType === 'depot' && depotData && (
+                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+                      <Home className="w-3 h-3 shrink-0" />
+                      Retour à <span className="font-bold">{depotData.name}</span>
+                    </p>
+                  )}
                 </div>
 
                 {error && (
@@ -951,7 +1045,9 @@ export default function RouteGenerator() {
                                 name,
                                 mode: 'manual',
                                 stops: manualRouteResult.stops.map(s => ({ name: s.name, postalCode: s.postalCode ?? '', lat: s.lat, lng: s.lng, order: s.order })),
-                                totalDistance: manualRouteResult.totalDistance,
+                                totalDistance: Math.round((manualRouteResult.totalDistance + returnDistKm) * 10) / 10,
+                                depot: depotData ?? null,
+                                endPoint: effectiveEndPoint ?? null,
                               });
                             });
                           }}
@@ -1072,9 +1168,11 @@ export default function RouteGenerator() {
                           name,
                           mode: 'auto',
                           stops: routeData.villages.map(v => ({ name: v.name, postalCode: v.postalCode, lat: v.lat, lng: v.lng, order: v.order })),
-                          totalDistance: Math.round(routeData.totalDistance),
+                          totalDistance: Math.round(routeData.totalDistance + returnDistKm),
                           region: selectedRegion,
                           department: selectedDept,
+                          depot: depotData ?? null,
+                          endPoint: effectiveEndPoint ?? null,
                         });
                       });
                     }}
@@ -1138,6 +1236,11 @@ export default function RouteGenerator() {
             rebalanceMapData
               ? { name: rebalanceMapData.tourB.name, totalDistance: calcRebalanceDist(rebalanceMapData.stopsB), mode: rebalanceMapData.tourB.mode } as TourInfo
               : undefined
+          }
+          endPoint={
+            !rebalanceMapData && !mapSavedTour
+              ? effectiveEndPoint
+              : mapSavedTour?.endPoint ?? null
           }
         />
       </main>

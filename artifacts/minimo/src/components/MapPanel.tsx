@@ -224,12 +224,21 @@ export interface TourInfo {
   mode: 'auto' | 'manual' | 'corrected' | 'generated';
 }
 
+export interface TourEndPoint {
+  type: 'depot' | 'other';
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
 interface MapPanelProps {
   villages?: VillageStop[];
   correctedStops?: CorrectedStop[];
   onCommuneSelect?: (commune: SelectedMapCommune) => void;
   tourInfo?: TourInfo;
   correctedTourInfo?: TourInfo;
+  endPoint?: TourEndPoint | null;
 }
 
 // Haversine distance in km
@@ -654,7 +663,7 @@ function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolea
   });
 }
 
-export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, correctedTourInfo }: MapPanelProps) {
+export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, correctedTourInfo, endPoint }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
   const [selectedCorrected, setSelectedCorrected] = useState<CorrectedStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
@@ -771,6 +780,42 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
             <MapBoundsManagerGeneric points={correctedStops.map(s => ({ lat: s.lat, lng: s.lng }))} />
           </>
         )}
+
+        {/* Return-to-depot / end-of-tour line */}
+        {endPoint && (() => {
+          const lastStop = correctedStops?.length
+            ? correctedStops.reduce((a, b) => a.order > b.order ? a : b)
+            : villages?.length
+            ? villages.reduce((a, b) => a.order > b.order ? a : b)
+            : null;
+          if (!lastStop) return null;
+          const returnColor = endPoint.type === 'depot' ? '#f59e0b' : '#0ea5e9';
+          const endLatLng: [number, number] = [endPoint.lat, endPoint.lng];
+          return (
+            <>
+              <Polyline
+                positions={[[lastStop.lat, lastStop.lng], endLatLng]}
+                pathOptions={{ color: returnColor, weight: 2, opacity: 0.7, dashArray: '6 8', lineCap: 'round' }}
+              />
+              <Marker
+                position={endLatLng}
+                icon={L.divIcon({
+                  className: '',
+                  html: `<div style="
+                    width:30px;height:30px;
+                    background:${returnColor};color:#fff;
+                    border:2px solid #fff;border-radius:50%;
+                    display:flex;align-items:center;justify-content:center;
+                    font-size:14px;font-weight:700;
+                    box-shadow:0 2px 6px rgba(0,0,0,0.28);
+                  ">${endPoint.type === 'depot' ? '⌂' : '⚑'}</div>`,
+                  iconSize: [30, 30],
+                  iconAnchor: [15, 15],
+                })}
+              />
+            </>
+          );
+        })()}
       </MapContainer>
 
       {/* Village info popup */}
