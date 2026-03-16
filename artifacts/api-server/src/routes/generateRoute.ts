@@ -6,6 +6,7 @@ import {
   generateLogicalRoute,
   generateRandomRoute,
   generateCorridorRoute,
+  optimizeForDepotReturn,
   detectHub,
   calculateTotalDistance,
   type Village,
@@ -20,7 +21,7 @@ router.post("/generate-route", async (req, res): Promise<void> => {
     return;
   }
 
-  const { startCommune, departement, villageCount, mode } = body.data;
+  const { startCommune, departement, villageCount, mode, depotLat, depotLng } = body.data;
 
   const allCommunes = await db
     .select({
@@ -70,6 +71,18 @@ router.post("/generate-route", async (req, res): Promise<void> => {
     route = generateLogicalRoute(startVillageFormatted, candidates, actualCount);
   } else {
     route = generateRandomRoute(startVillageFormatted, candidates, actualCount);
+  }
+
+  // If depot coordinates are provided, optimize the tour end-point so the last
+  // stop is the one geographically closest to the depot — minimising the return leg.
+  if (depotLat !== undefined && depotLng !== undefined) {
+    const depot: Village = {
+      name: 'depot',
+      postalCode: '',
+      lat: depotLat,
+      lng: depotLng,
+    };
+    route = optimizeForDepotReturn(route, depot);
   }
 
   const totalDistance = calculateTotalDistance(route);

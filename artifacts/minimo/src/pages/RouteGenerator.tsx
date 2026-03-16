@@ -543,7 +543,15 @@ export default function RouteGenerator() {
   const handleGenerate = () => {
     if (!selectedCommune || !selectedDept) return;
     generateRoute({
-      data: { startCommune: selectedCommune, departement: selectedDept, villageCount, mode },
+      data: {
+        startCommune: selectedCommune,
+        departement: selectedDept,
+        villageCount,
+        mode,
+        // Pass depot coordinates so the backend can optimize the last stop
+        // to be the one closest to the depot, making the return leg coherent.
+        ...(selectedDepot ? { depotLat: selectedDepot.lat, depotLng: selectedDepot.lng } : {}),
+      },
     });
   };
 
