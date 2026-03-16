@@ -12,6 +12,10 @@ export const communesTable = pgTable("communes", {
   regionNom: text("region_nom").notNull(),
   lat: real("lat").notNull(),
   lng: real("lng").notNull(),
+  // Mairie (town hall) coordinates — fetched lazily from Nominatim/OSM
+  // Used as precise road-accessible routing waypoints instead of centroid
+  maireLat: real("mairie_lat"),
+  maireLng: real("mairie_lng"),
 }, (table) => [
   index("communes_departement_idx").on(table.departement),
   index("communes_region_idx").on(table.region),

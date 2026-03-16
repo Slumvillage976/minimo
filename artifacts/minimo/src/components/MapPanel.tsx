@@ -371,7 +371,7 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
 // ── RoadTourLine — full tour route via OSRM multi-waypoint ──────────────────
 // One single OSRM call with all stops as waypoints for efficiency & accuracy.
 interface RoadTourLineProps {
-  stops: Array<{ lat: number; lng: number; order: number }>;
+  stops: Array<{ name?: string; postalCode: string; lat: number; lng: number; order: number }>;
   color: string;
 }
 
@@ -381,31 +381,58 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
 
   const sorted = useMemo(() => [...stops].sort((a, b) => a.order - b.order), [stops]);
 
-  // Cache key = comma-joined rounded coords (precision 4 ≈ 11m)
-  const cacheKey = useMemo(
-    () => 'tour:' + sorted.map(s => `${s.lng.toFixed(4)},${s.lat.toFixed(4)}`).join(';'),
-    [sorted]
-  );
-
   // Straight-line fallback
   const fallback = useMemo<[number, number][]>(
     () => sorted.map(s => [s.lat, s.lng]),
     [sorted]
   );
 
+  // Stable key for this set of stops (order + postal codes)
+  const stopsKey = useMemo(
+    () => sorted.map(s => `${s.postalCode}:${s.name ?? ''}`).join('|'),
+    [sorted]
+  );
+
   useEffect(() => {
     if (sorted.length < 2) { setRoutePts(null); setLoading(false); return; }
 
-    const cached = osrmCache.get(cacheKey);
-    if (cached) { setRoutePts(cached); setLoading(false); return; }
-
     setLoading(true);
-    const coords = sorted.map(s => `${s.lng.toFixed(5)},${s.lat.toFixed(5)}`).join(';');
-    const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
 
-    fetch(url)
-      .then(r => r.json())
-      .then(data => {
+    const run = async () => {
+      // 1. Try to get mairie coords for each stop from the backend
+      let maireMap: Record<string, { maireLat: number; maireLng: number } | null> = {};
+      try {
+        const body = sorted.map(s => ({ nom: s.name ?? '', codePostal: s.postalCode }));
+        const res = await fetch(`${BASE}/api/communes/mairie-coords`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (res.ok) {
+          const data = await res.json() as { coords: typeof maireMap };
+          maireMap = data.coords;
+        }
+      } catch { /* ignore — fallback to centroid */ }
+
+      // 2. Build waypoints: use mairie coords if available, else centroid
+      const waypoints = sorted.map(s => {
+        const key = `${s.postalCode}:${s.name ?? ''}`;
+        const m = maireMap[key];
+        const lng = m ? m.maireLng : s.lng;
+        const lat = m ? m.maireLat : s.lat;
+        return `${lng.toFixed(5)},${lat.toFixed(5)}`;
+      });
+
+      const cacheKey = 'tour:' + waypoints.join(';');
+
+      const cached = osrmCache.get(cacheKey);
+      if (cached) { setRoutePts(cached); setLoading(false); return; }
+
+      // 3. Fetch OSRM route through mairie waypoints
+      const url = `https://router.project-osrm.org/route/v1/driving/${waypoints.join(';')}?overview=full&geometries=geojson`;
+      try {
+        const r = await fetch(url);
+        const data = await r.json();
         const raw = data?.routes?.[0]?.geometry?.coordinates;
         if (raw) {
           const pts: [number, number][] = raw.map(([lng, lat]: [number, number]) => [lat, lng]);
@@ -414,11 +441,16 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
         } else {
           setRoutePts(fallback);
         }
-      })
-      .catch(() => setRoutePts(fallback))
-      .finally(() => setLoading(false));
+      } catch {
+        setRoutePts(fallback);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    run();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey]);
+  }, [stopsKey]);
 
   const displayPts = routePts ?? fallback;
 

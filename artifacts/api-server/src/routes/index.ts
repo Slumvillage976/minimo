@@ -7,6 +7,7 @@ import savedToursRouter from "./savedTours";
 import rebalanceToursRouter from "./rebalanceTours";
 import relayPointsRouter from "./relayPoints";
 import substituteTourRouter from "./substituteTour";
+import maireCoordsRouter from "./maireCoords";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use(savedToursRouter);
 router.use(rebalanceToursRouter);
 router.use(relayPointsRouter);
 router.use(substituteTourRouter);
+router.use(maireCoordsRouter);
 
 export default router;

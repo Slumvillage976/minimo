@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { db, communesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { GenerateRouteBody, GenerateRouteResponse } from "@workspace/api-zod";
+import { enrichMairies } from "../lib/maireEnrichment.js";
 import {
   generateLogicalRoute,
   generateRandomRoute,
@@ -108,6 +109,11 @@ router.post("/generate-route", async (req, res): Promise<void> => {
   });
 
   res.json(response);
+
+  // Background enrichment: fetch mairie coordinates for all stops via Nominatim
+  // (rate-limited, non-blocking — results stored in DB for subsequent requests)
+  enrichMairies(villages.map(v => ({ nom: v.name, codePostal: v.postalCode })))
+    .catch(e => console.error("[mairie-enrich]", e));
 });
 
 export default router;
