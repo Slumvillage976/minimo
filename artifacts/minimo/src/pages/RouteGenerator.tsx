@@ -406,6 +406,34 @@ function DepotSearch({ value, onChange, placeholder }: DepotSearchProps) {
   );
 }
 
+// ── Session persistence ───────────────────────────────────────────────────────
+const SESSION_KEY = 'minimo-session-v1';
+
+interface SessionState {
+  selectedRegion?: string;
+  selectedDept?: string;
+  selectedCommune?: string;
+  villageCount?: number;
+  mode?: string;
+  sidebarTab?: string;
+  selectedDepot?: TourDepot | null;
+  tourEndType?: 'depot' | 'other';
+  selectedEndDepot?: TourDepot | null;
+  routeInputMode?: 'auto' | 'manual';
+  manualWaypoints?: string[];
+}
+
+function loadSession(): SessionState {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as SessionState) : {};
+  } catch { return {}; }
+}
+
+function saveSession(data: SessionState) {
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(data)); } catch { /* noop */ }
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function hav(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const R = 6371;
@@ -423,24 +451,25 @@ function calcRebalanceDist(stops: SavedStop[]): number {
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function RouteGenerator() {
-  const [selectedRegion, setSelectedRegion] = useState<string>('');
-  const [selectedDept, setSelectedDept] = useState<string>('');
-  const [selectedCommune, setSelectedCommune] = useState<string>('');
-  const [villageCount, setVillageCount] = useState<number>(10);
-  const [mode, setMode] = useState<GenerateRouteRequestMode>('logical');
+  // ── State — restored from localStorage on mount ────────────────────────
+  const [selectedRegion, setSelectedRegion] = useState<string>(() => loadSession().selectedRegion ?? '');
+  const [selectedDept, setSelectedDept] = useState<string>(() => loadSession().selectedDept ?? '');
+  const [selectedCommune, setSelectedCommune] = useState<string>(() => loadSession().selectedCommune ?? '');
+  const [villageCount, setVillageCount] = useState<number>(() => loadSession().villageCount ?? 10);
+  const [mode, setMode] = useState<GenerateRouteRequestMode>(() => (loadSession().mode as GenerateRouteRequestMode) ?? 'logical');
   const [fromMap, setFromMap] = useState(false);
   const [pendingCommune, setPendingCommune] = useState<SelectedMapCommune | null>(null);
-  const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct' | 'saved'>('generate');
+  const [sidebarTab, setSidebarTab] = useState<'generate' | 'correct' | 'saved'>(() => (loadSession().sidebarTab as 'generate' | 'correct' | 'saved') ?? 'generate');
   const [correctedResult, setCorrectedResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
-  const [routeInputMode, setRouteInputMode] = useState<'auto' | 'manual'>('auto');
-  const [manualWaypoints, setManualWaypoints] = useState<string[]>(['', '']);
+  const [routeInputMode, setRouteInputMode] = useState<'auto' | 'manual'>(() => loadSession().routeInputMode ?? 'auto');
+  const [manualWaypoints, setManualWaypoints] = useState<string[]>(() => loadSession().manualWaypoints ?? ['', '']);
   const [manualError, setManualError] = useState<string | null>(null);
   const [isManualGenerating, setIsManualGenerating] = useState(false);
   const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   // Depot + end-of-tour state
-  const [selectedDepot, setSelectedDepot] = useState<TourDepot | null>(null);
-  const [tourEndType, setTourEndType] = useState<'depot' | 'other'>('depot');
-  const [selectedEndDepot, setSelectedEndDepot] = useState<TourDepot | null>(null);
+  const [selectedDepot, setSelectedDepot] = useState<TourDepot | null>(() => loadSession().selectedDepot ?? null);
+  const [tourEndType, setTourEndType] = useState<'depot' | 'other'>(() => loadSession().tourEndType ?? 'depot');
+  const [selectedEndDepot, setSelectedEndDepot] = useState<TourDepot | null>(() => loadSession().selectedEndDepot ?? null);
   // Saved tours state
   const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
   const [rebalanceMapData, setRebalanceMapData] = useState<{
@@ -452,6 +481,23 @@ export default function RouteGenerator() {
   const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const generateBtnRef = useRef<HTMLButtonElement>(null);
+
+  // ── Persist session to localStorage ────────────────────────────────────
+  useEffect(() => {
+    saveSession({
+      selectedRegion,
+      selectedDept,
+      selectedCommune,
+      villageCount,
+      mode,
+      sidebarTab,
+      selectedDepot,
+      tourEndType,
+      selectedEndDepot,
+      routeInputMode,
+      manualWaypoints,
+    });
+  }, [selectedRegion, selectedDept, selectedCommune, villageCount, mode, sidebarTab, selectedDepot, tourEndType, selectedEndDepot, routeInputMode, manualWaypoints]);
 
   const { data: regionsData, isLoading: isLoadingRegions } = useGetRegions();
 

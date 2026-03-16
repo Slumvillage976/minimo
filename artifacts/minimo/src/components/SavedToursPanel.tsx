@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion';
 import {
   Bookmark,
   Trash2,
@@ -24,12 +24,11 @@ import {
   RotateCcw,
   Info,
   ListOrdered,
-  ChevronUp,
-  ChevronDown,
   Plus,
   Search,
   Home,
   CornerDownRight,
+  GripVertical,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -119,6 +118,57 @@ function calcDist(stops: SavedStop[]): number {
   let d = 0;
   for (let i = 1; i < stops.length; i++) d += haversine(stops[i - 1].lat, stops[i - 1].lng, stops[i].lat, stops[i].lng);
   return Math.round(d * 10) / 10;
+}
+
+// ── Draggable stop item (grip-handle only) ───────────────────────────────────
+interface DraggableEditStopProps {
+  stop: SavedStop;
+  idx: number;
+  total: number;
+  onRemove: () => void;
+}
+function DraggableEditStop({ stop, idx, total, onRemove }: DraggableEditStopProps) {
+  const controls = useDragControls();
+  return (
+    <Reorder.Item
+      value={stop}
+      dragListener={false}
+      dragControls={controls}
+      as="div"
+      className="flex items-center gap-1.5 group rounded-lg px-2 py-1.5 bg-orange-50/50 border border-orange-100 hover:bg-orange-50 hover:border-orange-200 transition-all cursor-default select-none"
+      whileDrag={{ scale: 1.02, boxShadow: '0 4px 16px rgba(0,0,0,0.13)', zIndex: 50, position: 'relative' }}
+    >
+      {/* Grip handle — drag starts here */}
+      <span
+        onPointerDown={e => { e.preventDefault(); controls.start(e); }}
+        className="touch-none cursor-grab active:cursor-grabbing flex items-center justify-center w-5 h-5 shrink-0 text-orange-300 hover:text-orange-500 transition-colors"
+      >
+        <GripVertical className="w-3.5 h-3.5" />
+      </span>
+
+      {/* Order badge */}
+      <div className={cn(
+        "w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+        idx === 0 ? "bg-primary text-white" : idx === total - 1 ? "bg-sky-500 text-white" : "bg-white border border-gray-200 text-gray-600"
+      )}>
+        {idx === 0 ? '⚑' : idx === total - 1 ? '★' : idx + 1}
+      </div>
+
+      {/* Name */}
+      <div className="flex-1 min-w-0">
+        <span className="text-xs font-medium text-foreground truncate block">{stop.name}</span>
+        <span className="text-[9px] text-muted-foreground">{stop.postalCode}</span>
+      </div>
+
+      {/* Remove */}
+      <button
+        onClick={onRemove}
+        className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
+      >
+        <X className="w-3 h-3" />
+      </button>
+    </Reorder.Item>
+  );
 }
 
 export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanelProps) {
@@ -752,63 +802,29 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                           </div>
                         </div>
 
-                        {/* Stop list */}
-                        <div className="flex flex-col gap-0.5 mb-2 max-h-60 overflow-y-auto pr-0.5">
+                        {/* Stop list — drag to reorder */}
+                        <Reorder.Group
+                          axis="y"
+                          values={editStops}
+                          onReorder={(newStops) => setEditStops(newStops.map((s, i) => ({ ...s, order: i + 1 })))}
+                          as="div"
+                          className="flex flex-col gap-0.5 mb-2 max-h-60 overflow-y-auto pr-0.5"
+                        >
                           <AnimatePresence initial={false}>
                             {editStops.map((stop, idx) => (
-                              <motion.div
-                                key={`edit-stop-${idx}-${stop.postalCode}`}
-                                layout
-                                initial={{ opacity: 0, x: -6 }}
-                                animate={{ opacity: 1, x: 0 }}
-                                exit={{ opacity: 0, x: -6, height: 0 }}
-                                transition={{ duration: 0.15 }}
-                                className="flex items-center gap-1.5 group rounded-lg px-2 py-1.5 bg-orange-50/50 border border-orange-100 hover:bg-orange-50 hover:border-orange-200 transition-all"
-                              >
-                                {/* Order badge */}
-                                <div className={cn(
-                                  "w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
-                                  idx === 0 ? "bg-primary text-white" : idx === editStops.length - 1 ? "bg-sky-500 text-white" : "bg-white border border-gray-200 text-gray-600"
-                                )}>
-                                  {idx === 0 ? '⚑' : idx === editStops.length - 1 ? '★' : idx + 1}
-                                </div>
-
-                                {/* Name */}
-                                <div className="flex-1 min-w-0">
-                                  <span className="text-xs font-medium text-foreground truncate block">{stop.name}</span>
-                                  <span className="text-[9px] text-muted-foreground">{stop.postalCode}</span>
-                                </div>
-
-                                {/* Reorder + remove */}
-                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                                  <button
-                                    onClick={() => moveEditStop(idx, 'up')}
-                                    disabled={idx === 0}
-                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors disabled:opacity-20"
-                                  >
-                                    <ChevronUp className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    onClick={() => moveEditStop(idx, 'down')}
-                                    disabled={idx === editStops.length - 1}
-                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors disabled:opacity-20"
-                                  >
-                                    <ChevronDown className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    onClick={() => removeEditStop(idx)}
-                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
-                                  >
-                                    <X className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              </motion.div>
+                              <DraggableEditStop
+                                key={`${stop.postalCode}-${stop.name}`}
+                                stop={stop}
+                                idx={idx}
+                                total={editStops.length}
+                                onRemove={() => removeEditStop(idx)}
+                              />
                             ))}
                           </AnimatePresence>
                           {editStops.length === 0 && (
                             <p className="text-xs text-muted-foreground/60 text-center py-3">Aucun arrêt — ajoutez-en ci-dessous</p>
                           )}
-                        </div>
+                        </Reorder.Group>
 
                         {/* Add commune search */}
                         <div className="relative">

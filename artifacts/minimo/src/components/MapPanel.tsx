@@ -927,6 +927,9 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
 
         {/* Return-to-depot / end-of-tour line */}
         {endPoint && (() => {
+          const sortedVillages = villages?.length ? [...villages].sort((a, b) => a.order - b.order) : [];
+          const sortedCorrected = correctedStops?.length ? [...correctedStops].sort((a, b) => a.order - b.order) : [];
+          const firstStop = sortedVillages[0] ?? sortedCorrected[0] ?? null;
           const lastStop = correctedStops?.length
             ? correctedStops.reduce((a, b) => a.order > b.order ? a : b)
             : villages?.length
@@ -935,28 +938,38 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
           if (!lastStop) return null;
           const returnColor = endPoint.type === 'depot' ? '#f59e0b' : '#0ea5e9';
           const endLatLng: [number, number] = [endPoint.lat, endPoint.lng];
+
+          // Detect loop: endpoint ≈ first stop (within ~200 m)
+          const EPS = 0.002;
+          const isLoop = !!firstStop &&
+            Math.abs(endPoint.lat - firstStop.lat) < EPS &&
+            Math.abs(endPoint.lng - firstStop.lng) < EPS;
+
           return (
             <>
               <Polyline
                 positions={[[lastStop.lat, lastStop.lng], endLatLng]}
                 pathOptions={{ color: returnColor, weight: 2, opacity: 0.7, dashArray: '6 8', lineCap: 'round' }}
               />
-              <Marker
-                position={endLatLng}
-                icon={L.divIcon({
-                  className: '',
-                  html: `<div style="
-                    width:30px;height:30px;
-                    background:${returnColor};color:#fff;
-                    border:2px solid #fff;border-radius:50%;
-                    display:flex;align-items:center;justify-content:center;
-                    font-size:14px;font-weight:700;
-                    box-shadow:0 2px 6px rgba(0,0,0,0.28);
-                  ">${endPoint.type === 'depot' ? '⌂' : '⚑'}</div>`,
-                  iconSize: [30, 30],
-                  iconAnchor: [15, 15],
-                })}
-              />
+              {/* Only show endpoint marker when it's NOT the same location as the start */}
+              {!isLoop && (
+                <Marker
+                  position={endLatLng}
+                  icon={L.divIcon({
+                    className: '',
+                    html: `<div style="
+                      width:30px;height:30px;
+                      background:${returnColor};color:#fff;
+                      border:2px solid #fff;border-radius:50%;
+                      display:flex;align-items:center;justify-content:center;
+                      font-size:14px;font-weight:700;
+                      box-shadow:0 2px 6px rgba(0,0,0,0.28);
+                    ">${endPoint.type === 'depot' ? '⌂' : '⚑'}</div>`,
+                    iconSize: [30, 30],
+                    iconAnchor: [15, 15],
+                  })}
+                />
+              )}
             </>
           );
         })()}
