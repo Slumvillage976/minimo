@@ -127,6 +127,49 @@ Donne UNE phrase courte (max 20 mots) expliquant l'optimisation géographique ob
   res.json({ stops: ordered, totalDistance: newDist, origDistance: origDist, improvement, raisonnement });
 });
 
+// ── Centroid of a list of stops ───────────────────────────────────────────────
+function centroid(stops: Stop[]): { lat: number; lng: number } | null {
+  if (stops.length === 0) return null;
+  return {
+    lat: stops.reduce((s, x) => s + x.lat, 0) / stops.length,
+    lng: stops.reduce((s, x) => s + x.lng, 0) / stops.length,
+  };
+}
+
+// ── Force count balance: move stops from the larger tour to the smaller ───────
+// Keeps at least minEach stops in each tour. Transfers up to (diff/2) stops
+// from larger to smaller, choosing the stops in the larger tour that are
+// geographically closest to the smaller tour's centroid.
+function enforceBalance(
+  larger: Stop[],
+  smaller: Stop[],
+  maxDiffRatio: number   // e.g. 0.20 = allow 20% difference max
+): { larger: Stop[]; smaller: Stop[] } {
+  const total = larger.length + smaller.length;
+  const maxDiff = Math.ceil(total * maxDiffRatio);
+  let diff = larger.length - smaller.length;
+
+  // Move stops while imbalance exceeds threshold AND larger has enough to give
+  while (diff > maxDiff && larger.length > 1) {
+    const cent = centroid(smaller);
+    if (!cent) break;
+
+    // Skip index 0 (departure) — find best candidate among the rest
+    let bestIdx = 1;
+    let bestDist = Infinity;
+    for (let i = 1; i < larger.length; i++) {
+      const d = haversine(larger[i].lat, larger[i].lng, cent.lat, cent.lng);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+
+    const [moved] = larger.splice(bestIdx, 1);
+    smaller.push(moved);
+    diff = larger.length - smaller.length;
+  }
+
+  return { larger, smaller };
+}
+
 router.post("/tours/rebalance", async (req, res) => {
   const { stopsA, stopsB, nameA, nameB } = req.body as {
     stopsA: Stop[];
@@ -139,6 +182,17 @@ router.post("/tours/rebalance", async (req, res) => {
     res.status(400).json({ error: "invalid_params", message: "stopsA et stopsB sont requis." });
     return;
   }
+
+  const total = stopsA.length + stopsB.length;
+  // Target: each tour gets ≈ half; allow ±3 stops or 15% whichever is larger
+  const targetEach = Math.round(total / 2);
+  const tolerance = Math.max(3, Math.round(total * 0.15));
+  const minA = Math.max(1, targetEach - tolerance);
+  const maxA = Math.min(total - 1, targetEach + tolerance);
+  const minB = total - maxA;
+  const maxB = total - minA;
+
+  const normalize = (s: string) => s.toLowerCase().trim();
 
   const allStops = [
     ...stopsA.map((s, i) => ({ ...s, _origin: "A" as const, _idx: i })),
@@ -161,21 +215,25 @@ router.post("/tours/rebalance", async (req, res) => {
           role: "user",
           content: `Tu es un expert en logistique et optimisation de tournées françaises.
 
-Tu as deux tournées de livraison : "${nameA}" (A) et "${nameB}" (B).
-Voici tous leurs arrêts avec leurs coordonnées géographiques :
+Tu as deux tournées de livraison : "${nameA}" (A, actuellement ${stopsA.length} arrêts) et "${nameB}" (B, actuellement ${stopsB.length} arrêts).
+Total : ${total} arrêts à redistribuer.
+
+Voici tous les arrêts avec leurs coordonnées géographiques :
 
 ${stopList}
 
-Objectif : redistribuer TOUS ces arrêts entre les deux tournées de façon à maximiser la cohérence géographique de chaque tournée.
-- Chaque tournée doit rester géographiquement compacte (arrêts proches entre eux).
-- Évite de mélanger des arrêts géographiquement éloignés dans la même tournée.
-- Chaque arrêt doit figurer dans exactement UNE des deux tournées.
-- Les deux tournées doivent avoir au minimum 1 arrêt chacune.
-- Tu peux conserver un arrêt dans sa tournée d'origine si c'est logique, ou le déplacer vers l'autre si c'est plus cohérent géographiquement.
+OBJECTIF DOUBLE (les deux critères sont obligatoires) :
+1. ÉQUILIBRE DE CHARGE : chaque tournée doit avoir entre ${minA} et ${maxA} arrêts. C'est une contrainte stricte. Les livreurs doivent avoir des volumes comparables. La tournée A doit recevoir ${minA}–${maxA} arrêts et la tournée B ${minB}–${maxB} arrêts.
+2. COHÉRENCE GÉOGRAPHIQUE : les arrêts d'une même tournée doivent être géographiquement proches (minimise les détours). Regroupe les communes voisines ensemble.
 
-Renvoie UNIQUEMENT un objet JSON valide avec ce format exact :
+Règles supplémentaires :
+- Chaque arrêt figure dans exactement UNE tournée.
+- Tu peux déplacer des arrêts d'une tournée à l'autre si c'est logique géographiquement ET si cela respecte l'équilibre de charge.
+- Priorité : d'abord respecter l'équilibre (${minA}–${maxA} arrêts par tournée), ensuite optimiser la géographie.
+
+Renvoie UNIQUEMENT un objet JSON valide :
 {
-  "raisonnement": "Brève explication (2-3 phrases max) de ta logique de redistribution",
+  "raisonnement": "Explication (2-3 phrases) de ta logique, mentionnant l'équilibre obtenu",
   "tourA": ["NomCommune1", "NomCommune2", ...],
   "tourB": ["NomCommune3", "NomCommune4", ...]
 }
@@ -204,8 +262,7 @@ Les noms doivent être exactement ceux fournis ci-dessus. Réponse JSON uniqueme
     return;
   }
 
-  // Map AI names back to stop objects (case-insensitive, fallback to original tour)
-  const normalize = (s: string) => s.toLowerCase().trim();
+  // Map AI names back to stop objects
   const allByName = new Map<string, (typeof allStops)[0]>();
   for (const s of allStops) allByName.set(normalize(s.name), s);
 
@@ -221,31 +278,36 @@ Les noms doivent être exactement ceux fournis ci-dessus. Réponse JSON uniqueme
   let newA = resolveGroup(aiAssignment.tourA);
   let newB = resolveGroup(aiAssignment.tourB);
 
-  // Recover any stops the AI may have dropped
+  // Recover any stops the AI may have dropped → assign to nearest-centroid tour
   const coveredNames = new Set([...newA, ...newB].map((s) => normalize(s.name)));
   for (const s of allStops) {
     if (!coveredNames.has(normalize(s.name))) {
-      // Assign to the tour whose centroid is closest
-      const centA = newA.length > 0
-        ? { lat: newA.reduce((sum, x) => sum + x.lat, 0) / newA.length, lng: newA.reduce((sum, x) => sum + x.lng, 0) / newA.length }
-        : null;
-      const centB = newB.length > 0
-        ? { lat: newB.reduce((sum, x) => sum + x.lat, 0) / newB.length, lng: newB.reduce((sum, x) => sum + x.lng, 0) / newB.length }
-        : null;
-      const distA = centA ? haversine(s.lat, s.lng, centA.lat, centA.lng) : Infinity;
-      const distB = centB ? haversine(s.lat, s.lng, centB.lat, centB.lng) : Infinity;
+      const cA = centroid(newA);
+      const cB = centroid(newB);
+      const distA = cA ? haversine(s.lat, s.lng, cA.lat, cA.lng) : Infinity;
+      const distB = cB ? haversine(s.lat, s.lng, cB.lat, cB.lng) : Infinity;
       const stop: Stop = { name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: 0 };
       if (distA <= distB) newA.push(stop); else newB.push(stop);
     }
   }
 
-  // Ensure at least 1 stop per tour
-  if (newA.length === 0 && newB.length > 1) { newA.push(newB.shift()!); }
-  if (newB.length === 0 && newA.length > 1) { newB.push(newA.shift()!); }
+  // ── Safety: enforce count balance if AI ignored the constraint ─────────────
+  // Allow up to 20% difference; if exceeded, migrate stops geographically
+  if (newA.length > newB.length) {
+    const result = enforceBalance(newA, newB, 0.20);
+    newA = result.larger; newB = result.smaller;
+  } else if (newB.length > newA.length) {
+    const result = enforceBalance(newB, newA, 0.20);
+    newB = result.larger; newA = result.smaller;
+  }
 
-  // Preserve original departure (first stop) if present, then nearest-neighbor reorder
-  const firstA = stopsA[0] ? newA.find(s => normalize(s.name) === normalize(stopsA[0].name)) ?? newA[0] : newA[0];
-  const firstB = stopsB[0] ? newB.find(s => normalize(s.name) === normalize(stopsB[0].name)) ?? newB[0] : newB[0];
+  // Absolute minimum: at least 1 stop per tour
+  if (newA.length === 0 && newB.length > 1) { newA.push(newB.splice(1, 1)[0]); }
+  if (newB.length === 0 && newA.length > 1) { newB.push(newA.splice(1, 1)[0]); }
+
+  // Preserve original departure if still present, then reorder with nearest-neighbor
+  const firstA = stopsA[0] ? (newA.find(s => normalize(s.name) === normalize(stopsA[0].name)) ?? newA[0]) : newA[0];
+  const firstB = stopsB[0] ? (newB.find(s => normalize(s.name) === normalize(stopsB[0].name)) ?? newB[0]) : newB[0];
 
   const reorderFrom = (stops: Stop[], departure: Stop): Stop[] => {
     const rest = stops.filter(s => normalize(s.name) !== normalize(departure.name));
