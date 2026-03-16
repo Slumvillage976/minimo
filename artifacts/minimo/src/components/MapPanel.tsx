@@ -239,6 +239,8 @@ interface MapPanelProps {
   tourInfo?: TourInfo;
   correctedTourInfo?: TourInfo;
   endPoint?: TourEndPoint | null;
+  departurePoint?: { lat: number; lng: number; name: string } | null;
+  departureRoadType?: 'autoroute' | 'nationale' | 'departementale';
 }
 
 // Haversine distance in km
@@ -362,6 +364,112 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
           })}
         />
       )}
+    </>
+  );
+}
+
+// ── OSRM exclude param by road type ─────────────────────────────────────────
+const ROAD_TYPE_EXCLUDE: Record<string, string> = {
+  autoroute:      '',              // no exclusions — router may use motorways
+  nationale:      'motorway',      // avoid motorways, stay on national roads
+  departementale: 'motorway,trunk', // avoid motorways + trunk roads
+};
+
+const ROAD_TYPE_LABELS: Record<string, string> = {
+  autoroute:      'Autoroute',
+  nationale:      'Nationale',
+  departementale: 'Départementale',
+};
+
+// ── DepartureRouteLine — fetches OSRM route from depot to first stop ─────────
+interface DepartureRouteLineProps {
+  from: [number, number];   // depot [lat, lng]
+  to: [number, number];     // first stop [lat, lng]
+  roadType: 'autoroute' | 'nationale' | 'departementale';
+  depotName: string;
+  firstStopName: string;
+}
+
+function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: DepartureRouteLineProps) {
+  const [routePts, setRoutePts] = useState<[number, number][] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [distKm, setDistKm] = useState<number | null>(null);
+  const [durationMin, setDurationMin] = useState<number | null>(null);
+
+  const exclude = ROAD_TYPE_EXCLUDE[roadType] ?? '';
+  const cacheKey = `dep:${roadType}:${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
+
+  useEffect(() => {
+    const cached = osrmCache.get(cacheKey);
+    if (cached) { setRoutePts(cached); setLoading(false); return; }
+
+    setLoading(true);
+    setDistKm(null);
+    setDurationMin(null);
+    const [fromLat, fromLng] = from;
+    const [toLat, toLng] = to;
+    const excludeParam = exclude ? `&exclude=${exclude}` : '';
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson${excludeParam}`;
+
+    fetch(url)
+      .then(r => r.json())
+      .then(data => {
+        const route = data?.routes?.[0];
+        const coords = route?.geometry?.coordinates;
+        if (coords) {
+          const pts: [number, number][] = coords.map(([lng, lat]: [number, number]) => [lat, lng]);
+          osrmCache.set(cacheKey, pts);
+          setRoutePts(pts);
+          if (route.distance) setDistKm(Math.round(route.distance / 100) / 10);
+          if (route.duration) setDurationMin(Math.round(route.duration / 60));
+        } else {
+          setRoutePts(curvedArcPoints(from, to, 28, 0.28));
+        }
+      })
+      .catch(() => setRoutePts(curvedArcPoints(from, to, 28, 0.28)))
+      .finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
+
+  const displayPts = routePts ?? curvedArcPoints(from, to, 28, 0.28);
+  const opacity = loading ? 0.4 : 0.85;
+  const roadLabel = ROAD_TYPE_LABELS[roadType];
+
+  return (
+    <>
+      {/* Departure route polyline — green dashed */}
+      <Polyline
+        positions={displayPts}
+        pathOptions={{
+          color: '#22c55e',
+          weight: loading ? 2 : 3.5,
+          opacity,
+          dashArray: '7 5',
+          lineCap: 'round',
+          lineJoin: 'round',
+        }}
+      />
+      {/* Midpoint label with distance + road type */}
+      {!loading && distKm !== null && displayPts.length > 2 && (() => {
+        const mid = displayPts[Math.floor(displayPts.length / 2)];
+        return (
+          <Marker
+            position={mid}
+            interactive={false}
+            icon={L.divIcon({
+              className: '',
+              html: `<div style="
+                background:#16a34a;color:#fff;
+                padding:2px 7px;border-radius:10px;
+                font-size:10px;font-weight:700;white-space:nowrap;
+                box-shadow:0 1px 4px rgba(0,0,0,0.25);
+                border:1.5px solid #fff;
+              ">🚗 ${distKm} km · ${durationMin} min · ${roadLabel}</div>`,
+              iconAnchor: [0, 8],
+            })}
+          />
+        );
+      })()}
     </>
   );
 }
@@ -923,7 +1031,7 @@ function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolea
   });
 }
 
-export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, correctedTourInfo, endPoint }: MapPanelProps) {
+export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, correctedTourInfo, endPoint, departurePoint, departureRoadType }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
   const [selectedCorrected, setSelectedCorrected] = useState<CorrectedStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
@@ -1068,6 +1176,25 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
               color={returnColor}
               isLoop={isLoop}
               endPointType={endPoint.type}
+            />
+          );
+        })()}
+
+        {/* ── Departure route simulation — depot → first stop ──────────── */}
+        {(() => {
+          if (!departurePoint || !departureRoadType) return null;
+          const stops = correctedStops ?? villages;
+          if (!stops || stops.length === 0) return null;
+          const sorted = [...stops].sort((a, b) => a.order - b.order);
+          const firstStop = sorted[0];
+          if (!firstStop) return null;
+          return (
+            <DepartureRouteLine
+              from={[departurePoint.lat, departurePoint.lng]}
+              to={[firstStop.lat, firstStop.lng]}
+              roadType={departureRoadType}
+              depotName={departurePoint.name}
+              firstStopName={firstStop.name}
             />
           );
         })()}

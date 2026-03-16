@@ -24,6 +24,7 @@ import {
   Home,
   CornerDownRight,
   RotateCcw,
+  Navigation,
 } from 'lucide-react';
 import {
   useGetRegions,
@@ -421,6 +422,7 @@ interface SessionState {
   selectedEndDepot?: TourDepot | null;
   routeInputMode?: 'auto' | 'manual';
   manualWaypoints?: string[];
+  departureRoadType?: 'autoroute' | 'nationale' | 'departementale';
 }
 
 function loadSession(): SessionState {
@@ -470,6 +472,7 @@ export default function RouteGenerator() {
   const [selectedDepot, setSelectedDepot] = useState<TourDepot | null>(() => loadSession().selectedDepot ?? null);
   const [tourEndType, setTourEndType] = useState<'depot' | 'other'>(() => loadSession().tourEndType ?? 'depot');
   const [selectedEndDepot, setSelectedEndDepot] = useState<TourDepot | null>(() => loadSession().selectedEndDepot ?? null);
+  const [departureRoadType, setDepartureRoadType] = useState<'autoroute' | 'nationale' | 'departementale'>(() => loadSession().departureRoadType ?? 'nationale');
   // Saved tours state
   const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
   const [rebalanceMapData, setRebalanceMapData] = useState<{
@@ -496,8 +499,9 @@ export default function RouteGenerator() {
       selectedEndDepot,
       routeInputMode,
       manualWaypoints,
+      departureRoadType,
     });
-  }, [selectedRegion, selectedDept, selectedCommune, villageCount, mode, sidebarTab, selectedDepot, tourEndType, selectedEndDepot, routeInputMode, manualWaypoints]);
+  }, [selectedRegion, selectedDept, selectedCommune, villageCount, mode, sidebarTab, selectedDepot, tourEndType, selectedEndDepot, routeInputMode, manualWaypoints, departureRoadType]);
 
   const { data: regionsData, isLoading: isLoadingRegions } = useGetRegions();
 
@@ -760,6 +764,41 @@ export default function RouteGenerator() {
                 </label>
                 <DepotSearch value={selectedDepot} onChange={setSelectedDepot} />
               </div>
+              {/* ── Route de départ — visible only when depot is set ── */}
+              {selectedDepot && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-foreground/70 ml-1 flex items-center gap-1.5">
+                    <Navigation className="w-3 h-3 text-green-600" />
+                    Route au départ
+                    <span className="font-normal text-muted-foreground italic">— dépôt → 1er arrêt</span>
+                  </label>
+                  <div className="flex gap-1.5">
+                    {(['autoroute', 'nationale', 'departementale'] as const).map((type) => {
+                      const labels = { autoroute: '🛣️ Autoroute', nationale: '🛤️ Nationale', departementale: '🗺️ Départ.' };
+                      const active = departureRoadType === type;
+                      return (
+                        <button
+                          key={type}
+                          onClick={() => setDepartureRoadType(type)}
+                          className={cn(
+                            "flex-1 py-1.5 px-1 rounded-xl border-2 text-[10px] font-bold transition-all text-center leading-tight",
+                            active
+                              ? "bg-green-100 border-green-500 text-green-800"
+                              : "border-border text-muted-foreground hover:border-green-300 hover:text-green-700"
+                          )}
+                        >
+                          {labels[type]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-green-700 bg-green-50 border border-green-200 rounded-lg px-2.5 py-1 flex items-center gap-1.5">
+                    <Navigation className="w-3 h-3 shrink-0" />
+                    Simulation affichée en vert sur la carte
+                  </p>
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-foreground/70 ml-1 flex items-center gap-1.5">
                   <CornerDownRight className="w-3 h-3 text-sky-500" />
@@ -1525,6 +1564,12 @@ export default function RouteGenerator() {
             : sidebarTab === 'generate' || sidebarTab === 'correct' ? effectiveEndPoint
             : null
           }
+          departurePoint={
+            selectedDepot && (sidebarTab === 'generate' || sidebarTab === 'correct') && !rebalanceMapData
+              ? { lat: selectedDepot.lat, lng: selectedDepot.lng, name: selectedDepot.name }
+              : null
+          }
+          departureRoadType={departureRoadType}
         />
       </main>
 
