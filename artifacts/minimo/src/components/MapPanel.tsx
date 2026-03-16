@@ -281,6 +281,91 @@ function curvedArcPoints(
   return pts;
 }
 
+// ── OSRM road route cache ────────────────────────────────────────────────────
+const osrmCache = new Map<string, [number, number][]>();
+
+// ── RoadReturnLine — fetches real road route from OSRM ───────────────────────
+interface RoadReturnLineProps {
+  from: [number, number];   // [lat, lng]
+  to: [number, number];     // [lat, lng]
+  color: string;
+  isLoop: boolean;
+  endPointType: 'depot' | 'other';
+}
+
+function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLineProps) {
+  const [routePts, setRoutePts] = useState<[number, number][] | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const cacheKey = `${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
+
+  useEffect(() => {
+    const cached = osrmCache.get(cacheKey);
+    if (cached) { setRoutePts(cached); setLoading(false); return; }
+
+    setLoading(true);
+    const [fromLat, fromLng] = from;
+    const [toLat, toLng] = to;
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+
+    fetch(url)
+      .then(r => r.json())
+      .then(data => {
+        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        if (coords) {
+          const pts: [number, number][] = coords.map(([lng, lat]: [number, number]) => [lat, lng]);
+          osrmCache.set(cacheKey, pts);
+          setRoutePts(pts);
+        } else {
+          setRoutePts(curvedArcPoints(from, to, 28, 0.28));
+        }
+      })
+      .catch(() => {
+        setRoutePts(curvedArcPoints(from, to, 28, 0.28));
+      })
+      .finally(() => setLoading(false));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
+
+  const endLatLng: [number, number] = to;
+  const displayPts = routePts ?? curvedArcPoints(from, to, 28, 0.28);
+  const opacity = loading ? 0.35 : 0.75;
+
+  return (
+    <>
+      <Polyline
+        positions={displayPts}
+        pathOptions={{
+          color,
+          weight: loading ? 2 : 3,
+          opacity,
+          dashArray: loading ? '3 9' : undefined,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }}
+      />
+      {!isLoop && (
+        <Marker
+          position={endLatLng}
+          icon={L.divIcon({
+            className: '',
+            html: `<div style="
+              width:30px;height:30px;
+              background:${color};color:#fff;
+              border:2px solid #fff;border-radius:50%;
+              display:flex;align-items:center;justify-content:center;
+              font-size:14px;font-weight:700;
+              box-shadow:0 2px 6px rgba(0,0,0,0.28);
+            ">${endPointType === 'depot' ? '⌂' : '⚑'}</div>`,
+            iconSize: [30, 30],
+            iconAnchor: [15, 15],
+          })}
+        />
+      )}
+    </>
+  );
+}
+
 const MODE_LABELS: Record<string, { label: string; color: string }> = {
   auto:       { label: 'Automatique', color: '#16a34a' },
   manual:     { label: 'Manuel',      color: '#059669' },
@@ -957,7 +1042,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
           </>
         )}
 
-        {/* Return-to-depot / end-of-tour line */}
+        {/* Return-to-depot / end-of-tour — real road route via OSRM */}
         {endPoint && (() => {
           const sortedVillages = villages?.length ? [...villages].sort((a, b) => a.order - b.order) : [];
           const sortedCorrected = correctedStops?.length ? [...correctedStops].sort((a, b) => a.order - b.order) : [];
@@ -968,49 +1053,22 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
             ? villages.reduce((a, b) => a.order > b.order ? a : b)
             : null;
           if (!lastStop) return null;
+
           const returnColor = endPoint.type === 'depot' ? '#f59e0b' : '#0ea5e9';
           const endLatLng: [number, number] = [endPoint.lat, endPoint.lng];
-
-          // Detect loop: endpoint ≈ first stop (within ~200 m)
           const EPS = 0.002;
           const isLoop = !!firstStop &&
             Math.abs(endPoint.lat - firstStop.lat) < EPS &&
             Math.abs(endPoint.lng - firstStop.lng) < EPS;
 
-          // Curved arc — visually distinct from the straight route segments
-          const arcPts = curvedArcPoints(
-            [lastStop.lat, lastStop.lng],
-            endLatLng,
-            28,
-            0.28,
-          );
-
           return (
-            <>
-              <Polyline
-                positions={arcPts}
-                pathOptions={{ color: returnColor, weight: 2, opacity: 0.55, dashArray: '3 9', lineCap: 'round', lineJoin: 'round' }}
-              />
-              {/* Only show endpoint marker when it's NOT the same location as the start */}
-              {!isLoop && (
-                <Marker
-                  position={endLatLng}
-                  icon={L.divIcon({
-                    className: '',
-                    html: `<div style="
-                      width:30px;height:30px;
-                      background:${returnColor};color:#fff;
-                      border:2px solid #fff;border-radius:50%;
-                      display:flex;align-items:center;justify-content:center;
-                      font-size:14px;font-weight:700;
-                      box-shadow:0 2px 6px rgba(0,0,0,0.28);
-                    ">${endPoint.type === 'depot' ? '⌂' : '⚑'}</div>`,
-                    iconSize: [30, 30],
-                    iconAnchor: [15, 15],
-                  })}
-                />
-              )}
-            </>
+            <RoadReturnLine
+              from={[lastStop.lat, lastStop.lng]}
+              to={endLatLng}
+              color={returnColor}
+              isLoop={isLoop}
+              endPointType={endPoint.type}
+            />
           );
         })()}
       </MapContainer>
