@@ -268,6 +268,144 @@ function CommuneSearch({ communes, value, onChange, disabled, isLoading }: Commu
   );
 }
 
+// ── DepotSearch : commune picker global (toutes régions) ─────────────────────
+// Utilise l'endpoint /api/search-communes pour chercher dans toute la France.
+const BASE_URL = import.meta.env.BASE_URL ?? '/';
+
+interface DepotSearchResult {
+  nom: string; codePostal: string; departement: string; lat: number; lng: number;
+}
+
+interface DepotSearchProps {
+  value: import('@/lib/tourApi').TourDepot | null;
+  onChange: (depot: import('@/lib/tourApi').TourDepot | null) => void;
+  placeholder?: string;
+}
+
+function DepotSearch({ value, onChange, placeholder }: DepotSearchProps) {
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<DepotSearchResult[]>([]);
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [highlighted, setHighlighted] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    if (query.length < 2) { setResults([]); return; }
+    clearTimeout(debounceRef.current);
+    debounceRef.current = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const url = `${BASE_URL}api/search-communes?q=${encodeURIComponent(query)}`.replace('//', '/');
+        const res = await fetch(url);
+        if (res.ok) { const d = await res.json(); setResults(d.communes ?? []); }
+      } catch { /* ignore */ } finally { setLoading(false); }
+    }, 280);
+    return () => clearTimeout(debounceRef.current);
+  }, [query]);
+
+  useEffect(() => {
+    function onClick(e: MouseEvent) {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false); setQuery('');
+      }
+    }
+    document.addEventListener('mousedown', onClick);
+    return () => document.removeEventListener('mousedown', onClick);
+  }, []);
+
+  useEffect(() => { setHighlighted(0); }, [results]);
+
+  const select = (r: DepotSearchResult) => {
+    onChange({ name: r.nom, postalCode: r.codePostal, lat: r.lat, lng: r.lng });
+    setOpen(false); setQuery(''); inputRef.current?.blur();
+  };
+
+  const handleKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open) { setOpen(true); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHighlighted(h => Math.min(h + 1, results.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlighted(h => Math.max(h - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (results[highlighted]) select(results[highlighted]); }
+    else if (e.key === 'Escape') { setOpen(false); setQuery(''); }
+  };
+
+  const displayLabel = value ? `${value.name} (${value.postalCode})` : '';
+
+  return (
+    <div ref={wrapperRef} className="relative">
+      <div className={cn(
+        "relative flex items-center w-full rounded-xl border-2 transition-all",
+        open ? "border-amber-400 bg-white ring-4 ring-amber-400/10" : "border-transparent bg-secondary/50 hover:border-border"
+      )}>
+        {loading
+          ? <Loader2 className="absolute left-4 w-4 h-4 text-amber-500 animate-spin shrink-0" />
+          : <Home className="absolute left-4 w-4 h-4 text-amber-500 shrink-0" />}
+        <input
+          ref={inputRef}
+          type="text"
+          placeholder={open ? 'Tapez le nom d\'une commune...' : (placeholder ?? 'Commune de départ du chauffeur...')}
+          value={open ? query : displayLabel}
+          onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+          onFocus={() => { setOpen(true); setQuery(''); }}
+          onKeyDown={handleKey}
+          className="w-full bg-transparent pl-10 pr-10 py-3.5 text-foreground font-medium outline-none placeholder:text-muted-foreground/70 text-sm"
+        />
+        {value && !open && (
+          <button type="button" onClick={() => { onChange(null); setQuery(''); }}
+            className="absolute right-3 p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors">
+            <X className="w-4 h-4" />
+          </button>
+        )}
+        {!value && !open && <ChevronDown className="absolute right-4 w-4 h-4 text-muted-foreground pointer-events-none" />}
+      </div>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ opacity: 0, y: -6, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -4, scale: 0.98 }}
+            transition={{ duration: 0.15 }}
+            className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-white border border-border rounded-xl shadow-xl overflow-hidden"
+          >
+            {query.length < 2 && (
+              <div className="px-3 py-2 text-xs text-muted-foreground border-b border-border/50 bg-secondary/30">
+                Tapez au moins 2 caractères — recherche dans toute la France
+              </div>
+            )}
+            {query.length >= 2 && !loading && results.length === 0 && (
+              <div className="px-4 py-6 text-center text-sm text-muted-foreground">
+                <Search className="w-7 h-7 mx-auto mb-2 opacity-30" />
+                Aucune commune pour « {query} »
+              </div>
+            )}
+            {results.length > 0 && (
+              <ul className="max-h-60 overflow-y-auto py-1">
+                {results.map((r, i) => (
+                  <li key={`${r.codePostal}-${i}`}
+                    onMouseEnter={() => setHighlighted(i)}
+                    onMouseDown={(e) => { e.preventDefault(); select(r); }}
+                    className={cn(
+                      "flex items-center gap-3 px-3 py-2.5 cursor-pointer transition-colors text-sm",
+                      i === highlighted ? "bg-amber-50 text-amber-800" : "text-foreground hover:bg-secondary/60"
+                    )}
+                  >
+                    <Home className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+                    <span className="flex-1 truncate font-medium">{r.nom}</span>
+                    <span className="text-xs px-2 py-0.5 rounded-md shrink-0 bg-amber-50 text-amber-700">{r.codePostal}</span>
+                    <span className="text-[10px] text-muted-foreground shrink-0">({r.departement})</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function hav(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const R = 6371;
@@ -300,8 +438,9 @@ export default function RouteGenerator() {
   const [isManualGenerating, setIsManualGenerating] = useState(false);
   const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   // Depot + end-of-tour state
+  const [selectedDepot, setSelectedDepot] = useState<TourDepot | null>(null);
   const [tourEndType, setTourEndType] = useState<'depot' | 'other'>('depot');
-  const [selectedEndCommune, setSelectedEndCommune] = useState<string>('');
+  const [selectedEndDepot, setSelectedEndDepot] = useState<TourDepot | null>(null);
   // Saved tours state
   const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
   const [rebalanceMapData, setRebalanceMapData] = useState<{
@@ -432,22 +571,14 @@ export default function RouteGenerator() {
   const canManualGenerate = manualWaypoints.some(w => w.trim()) && !isManualGenerating;
   const isLoadingFromMap = !!pendingCommune;
 
-  // Depot derived from selected commune + communes data
-  const depotData = useMemo<TourDepot | null>(() => {
-    if (!selectedCommune || !communesData) return null;
-    const c = communesData.communes.find(c => c.nom === selectedCommune);
-    if (!c) return null;
-    return { name: c.nom, postalCode: c.codePostal, lat: c.lat, lng: c.lng };
-  }, [selectedCommune, communesData]);
+  // Depot is now directly from the external DepotSearch (any French commune)
+  const depotData = selectedDepot;
 
-  // End commune derived from selectedEndCommune + communes data
+  // End commune: either the depot or the separately chosen "autre ville"
   const endCommuneData = useMemo<TourDepot | null>(() => {
-    if (tourEndType === 'depot') return depotData;
-    if (!selectedEndCommune || !communesData) return null;
-    const c = communesData.communes.find(c => c.nom === selectedEndCommune);
-    if (!c) return null;
-    return { name: c.nom, postalCode: c.codePostal, lat: c.lat, lng: c.lng };
-  }, [tourEndType, selectedEndCommune, communesData, depotData]);
+    if (tourEndType === 'depot') return selectedDepot;
+    return selectedEndDepot ?? null;
+  }, [tourEndType, selectedDepot, selectedEndDepot]);
 
   // Effective end point for saving and map display
   const effectiveEndPoint = useMemo<TourEndPoint | null>(() => {
@@ -560,7 +691,66 @@ export default function RouteGenerator() {
 
         {/* ── Onglet Corriger ── */}
         {sidebarTab === 'correct' && (
-          <div className="p-4 lg:p-8">
+          <div className="p-4 lg:p-8 flex flex-col gap-6">
+
+            {/* ── Dépôt & Livraison (partagé) ── */}
+            <div className="flex flex-col gap-4 bg-amber-50/60 border border-amber-100 rounded-2xl p-4">
+              <h2 className="text-sm font-display font-semibold text-amber-800 flex items-center gap-2">
+                <Home className="w-4 h-4 text-amber-500" />
+                Dépôt & Livraison
+              </h2>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground/70 ml-1 flex items-center gap-1.5">
+                  <Home className="w-3 h-3 text-amber-500" />
+                  Dépôt livreur <span className="font-normal text-muted-foreground italic">— toute la France</span>
+                </label>
+                <DepotSearch value={selectedDepot} onChange={setSelectedDepot} />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground/70 ml-1 flex items-center gap-1.5">
+                  <CornerDownRight className="w-3 h-3 text-sky-500" />
+                  Fin de tournée
+                </label>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setTourEndType('depot')}
+                    className={cn(
+                      "flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-xl border-2 text-[11px] font-bold transition-all",
+                      tourEndType === 'depot'
+                        ? "bg-amber-100 border-amber-400 text-amber-700"
+                        : "border-border text-muted-foreground hover:border-amber-200 hover:text-amber-700"
+                    )}
+                  >
+                    <RotateCcw className="w-3 h-3" />Retour au dépôt
+                  </button>
+                  <button
+                    onClick={() => setTourEndType('other')}
+                    className={cn(
+                      "flex-1 flex items-center justify-center gap-1 py-2 px-2 rounded-xl border-2 text-[11px] font-bold transition-all",
+                      tourEndType === 'other'
+                        ? "bg-sky-50 border-sky-400 text-sky-700"
+                        : "border-border text-muted-foreground hover:border-sky-200 hover:text-sky-700"
+                    )}
+                  >
+                    <CornerDownRight className="w-3 h-3" />Autre ville
+                  </button>
+                </div>
+                {tourEndType === 'other' && (
+                  <DepotSearch
+                    value={selectedEndDepot}
+                    onChange={setSelectedEndDepot}
+                    placeholder="Ville de fin de tournée..."
+                  />
+                )}
+                {tourEndType === 'depot' && selectedDepot && (
+                  <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+                    <Home className="w-3 h-3 shrink-0" />
+                    Retour à <span className="font-bold">{selectedDepot.name}</span>
+                  </p>
+                )}
+              </div>
+            </div>
+
             <TourCorrectorPanel
               result={correctedResult}
               onResult={(r) => setCorrectedResult(r.stops.length > 0 ? r : null)}
@@ -588,6 +778,7 @@ export default function RouteGenerator() {
                 });
               } : undefined}
               saveState={saveState['corrected']}
+              externalDepartureName={selectedDepot?.name}
             />
           </div>
         )}
@@ -695,11 +886,11 @@ export default function RouteGenerator() {
               </div>
             </div>
 
-            {/* Commune — dépôt livreur */}
+            {/* Commune de départ (pour la génération auto) */}
             <div className="space-y-2">
               <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
-                <Home className="w-3.5 h-3.5 text-amber-500" />
-                Dépôt livreur
+                <MapPin className="w-3.5 h-3.5 text-primary" />
+                Commune de départ
                 {communesData && (
                   <span className="ml-1 text-xs font-normal text-muted-foreground">
                     ({communesData.communes.length} communes)
@@ -713,6 +904,76 @@ export default function RouteGenerator() {
                 disabled={!selectedDept}
                 isLoading={isLoadingCommunes}
               />
+            </div>
+
+          </div>
+
+          <hr className="border-border/50" />
+
+          {/* ── Section Dépôt & Livraison (partagée auto + manuel) ── */}
+          <div className="flex flex-col gap-5">
+            <h2 className="text-lg font-display font-semibold text-foreground flex items-center gap-2">
+              <Home className="w-5 h-5 text-amber-500" />
+              Dépôt & Livraison
+            </h2>
+
+            {/* Dépôt livreur — recherche toutes communes France */}
+            <div className="space-y-2">
+              <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
+                <Home className="w-3.5 h-3.5 text-amber-500" />
+                Dépôt livreur
+                <span className="ml-1 text-xs font-normal text-muted-foreground italic">— toute la France</span>
+              </label>
+              <DepotSearch value={selectedDepot} onChange={setSelectedDepot} />
+            </div>
+
+            {/* Fin de tournée */}
+            <div className="space-y-2">
+              <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
+                <CornerDownRight className="w-3.5 h-3.5 text-sky-500" />
+                Fin de tournée
+              </label>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setTourEndType('depot')}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
+                    tourEndType === 'depot'
+                      ? "bg-amber-50 border-amber-400 text-amber-700"
+                      : "border-border text-muted-foreground hover:border-amber-200 hover:text-amber-700"
+                  )}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Retour au dépôt
+                </button>
+                <button
+                  onClick={() => setTourEndType('other')}
+                  className={cn(
+                    "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
+                    tourEndType === 'other'
+                      ? "bg-sky-50 border-sky-400 text-sky-700"
+                      : "border-border text-muted-foreground hover:border-sky-200 hover:text-sky-700"
+                  )}
+                >
+                  <CornerDownRight className="w-3.5 h-3.5" />
+                  Autre ville
+                </button>
+              </div>
+              {tourEndType === 'other' && (
+                <div className="mt-1">
+                  <DepotSearch
+                    value={selectedEndDepot}
+                    onChange={setSelectedEndDepot}
+                    placeholder="Ville de fin de tournée..."
+                  />
+                </div>
+              )}
+              {tourEndType === 'depot' && selectedDepot && (
+                <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
+                  <Home className="w-3 h-3 shrink-0" />
+                  Retour à <span className="font-bold">{selectedDepot.name}</span>
+                </p>
+              )}
             </div>
           </div>
 
@@ -823,57 +1084,6 @@ export default function RouteGenerator() {
                       </p>
                     )}
                   </div>
-                </div>
-
-                {/* Fin de tournée */}
-                <div className="space-y-2">
-                  <label className="text-sm font-semibold text-foreground/80 ml-1 flex items-center gap-1.5">
-                    <CornerDownRight className="w-3.5 h-3.5 text-sky-500" />
-                    Fin de tournée
-                  </label>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => setTourEndType('depot')}
-                      className={cn(
-                        "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
-                        tourEndType === 'depot'
-                          ? "bg-amber-50 border-amber-400 text-amber-700"
-                          : "border-border text-muted-foreground hover:border-amber-200 hover:text-amber-700"
-                      )}
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Retour au dépôt
-                    </button>
-                    <button
-                      onClick={() => setTourEndType('other')}
-                      className={cn(
-                        "flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition-all",
-                        tourEndType === 'other'
-                          ? "bg-sky-50 border-sky-400 text-sky-700"
-                          : "border-border text-muted-foreground hover:border-sky-200 hover:text-sky-700"
-                      )}
-                    >
-                      <CornerDownRight className="w-3.5 h-3.5" />
-                      Autre ville
-                    </button>
-                  </div>
-                  {tourEndType === 'other' && (
-                    <div className="mt-1">
-                      <CommuneSearch
-                        communes={communesData?.communes ?? []}
-                        value={selectedEndCommune}
-                        onChange={setSelectedEndCommune}
-                        disabled={!selectedDept}
-                        isLoading={isLoadingCommunes}
-                      />
-                    </div>
-                  )}
-                  {tourEndType === 'depot' && depotData && (
-                    <p className="text-[11px] text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 flex items-center gap-1.5">
-                      <Home className="w-3 h-3 shrink-0" />
-                      Retour à <span className="font-bold">{depotData.name}</span>
-                    </p>
-                  )}
                 </div>
 
                 {error && (

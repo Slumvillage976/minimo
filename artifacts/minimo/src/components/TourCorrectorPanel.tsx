@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Upload,
@@ -57,6 +57,7 @@ interface TourCorrectorPanelProps {
   onEdit?: (stopNames: string[]) => void;
   onSave?: () => void;
   saveState?: string;
+  externalDepartureName?: string;
 }
 
 const BASE_URL = import.meta.env.BASE_URL ?? '/';
@@ -98,13 +99,20 @@ Pomerol
 Fronsac
 Blaye`;
 
-export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState }: TourCorrectorPanelProps) {
+export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState, externalDepartureName }: TourCorrectorPanelProps) {
   const [text, setText] = useState('');
   const [departureCity, setDepartureCity] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Sync internal departureCity with external depot when prop changes
+  useEffect(() => {
+    if (externalDepartureName !== undefined) {
+      setDepartureCity(externalDepartureName);
+    }
+  }, [externalDepartureName]);
 
   // Substitution engine state
   const [subLoading, setSubLoading] = useState(false);
@@ -273,34 +281,36 @@ export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState
       {/* Input zone */}
       {!result?.stops.length && (
         <>
-          {/* Ville de départ */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-bold text-foreground flex items-center gap-2">
-              <Navigation className="w-4 h-4 text-violet-500" />
-              Ville de départ
-              <span className="text-xs font-normal text-muted-foreground ml-1">(optionnel)</span>
-            </label>
-            <div className="relative">
-              <input
-                type="text"
-                value={departureCity}
-                onChange={e => setDepartureCity(e.target.value)}
-                placeholder="Ex : Bordeaux, Lyon, Paris..."
-                className="w-full rounded-xl border-2 border-transparent bg-secondary/50 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-100 pl-4 pr-10 py-3 text-sm text-foreground placeholder:text-muted-foreground/50 outline-none transition-all"
-              />
-              {departureCity && (
-                <button
-                  onClick={() => setDepartureCity('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                >
-                  <XCircle className="w-4 h-4" />
-                </button>
-              )}
+          {/* Ville de départ — affiché seulement si aucun dépôt externe n'est défini */}
+          {externalDepartureName === undefined && (
+            <div className="flex flex-col gap-2">
+              <label className="text-sm font-bold text-foreground flex items-center gap-2">
+                <Navigation className="w-4 h-4 text-violet-500" />
+                Ville de départ
+                <span className="text-xs font-normal text-muted-foreground ml-1">(optionnel)</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={departureCity}
+                  onChange={e => setDepartureCity(e.target.value)}
+                  placeholder="Ex : Bordeaux, Lyon, Paris..."
+                  className="w-full rounded-xl border-2 border-transparent bg-secondary/50 focus:border-violet-400 focus:bg-white focus:ring-4 focus:ring-violet-100 pl-4 pr-10 py-3 text-sm text-foreground placeholder:text-muted-foreground/50 outline-none transition-all"
+                />
+                {departureCity && (
+                  <button
+                    onClick={() => setDepartureCity('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    <XCircle className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Si renseignée, cette commune sera toujours placée en première position dans l'itinéraire optimisé.
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Si renseignée, cette commune sera toujours placée en première position dans l'itinéraire optimisé.
-            </p>
-          </div>
+          )}
 
           {/* File drop zone */}
           <div
