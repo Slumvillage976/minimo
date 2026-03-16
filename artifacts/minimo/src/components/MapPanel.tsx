@@ -481,6 +481,11 @@ const ROAD_TYPE_LABELS: Record<string, string> = {
   nationale:      'Nationale',
   departementale: 'Départementale',
 };
+const ROAD_TYPE_CODE: Record<string, { code: string; bg: string; color: string }> = {
+  autoroute:      { code: 'A', bg: '#1d4ed8', color: '#fff' },
+  nationale:      { code: 'N', bg: '#dc2626', color: '#fff' },
+  departementale: { code: 'D', bg: '#d97706', color: '#1a0f00' },
+};
 
 // ── DepartureRouteLine — fetches OSRM route from depot to first stop ─────────
 interface DepartureRouteLineProps {
@@ -535,6 +540,7 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
   const displayPts = routePts ?? curvedArcPoints(from, to, 28, 0.28);
   const opacity = loading ? 0.4 : 0.85;
   const roadLabel = ROAD_TYPE_LABELS[roadType];
+  const roadCode = ROAD_TYPE_CODE[roadType];
 
   return (
     <>
@@ -560,12 +566,16 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
             icon={L.divIcon({
               className: '',
               html: `<div style="
+                display:flex;align-items:center;gap:4px;
                 background:#16a34a;color:#fff;
-                padding:2px 7px;border-radius:10px;
+                padding:2px 7px 2px 4px;border-radius:10px;
                 font-size:10px;font-weight:700;white-space:nowrap;
                 box-shadow:0 1px 4px rgba(0,0,0,0.25);
                 border:1.5px solid #fff;
-              ">🚗 ${distKm} km · ${durationMin} min · ${roadLabel}</div>`,
+              ">
+                <span style="background:${roadCode.bg};color:${roadCode.color};padding:0 4px;border-radius:5px;font-size:10px;font-weight:900;line-height:16px;">${roadCode.code}</span>
+                ${roadLabel} · ${distKm} km · ${durationMin} min
+              </div>`,
               iconAnchor: [0, 8],
             })}
           />

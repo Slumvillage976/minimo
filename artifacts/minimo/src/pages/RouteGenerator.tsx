@@ -774,20 +774,25 @@ export default function RouteGenerator() {
                   </label>
                   <div className="flex gap-1.5">
                     {(['autoroute', 'nationale', 'departementale'] as const).map((type) => {
-                      const labels = { autoroute: '🛣️ Autoroute', nationale: '🛤️ Nationale', departementale: '🗺️ Départ.' };
+                      const meta = {
+                        autoroute:     { code: 'A', label: 'Autoroute',      badge: 'bg-blue-600 text-white',          card: 'bg-blue-50 border-blue-500 text-blue-900',   idle: 'border-border text-muted-foreground hover:border-blue-300 hover:text-blue-700' },
+                        nationale:     { code: 'N', label: 'Nationale',      badge: 'bg-red-600 text-white',           card: 'bg-red-50 border-red-500 text-red-900',       idle: 'border-border text-muted-foreground hover:border-red-300 hover:text-red-700' },
+                        departementale:{ code: 'D', label: 'Départementale', badge: 'bg-amber-400 text-amber-900',     card: 'bg-amber-50 border-amber-500 text-amber-900', idle: 'border-border text-muted-foreground hover:border-amber-300 hover:text-amber-700' },
+                      }[type];
                       const active = departureRoadType === type;
                       return (
                         <button
                           key={type}
                           onClick={() => setDepartureRoadType(type)}
                           className={cn(
-                            "flex-1 py-1.5 px-1 rounded-xl border-2 text-[10px] font-bold transition-all text-center leading-tight",
-                            active
-                              ? "bg-green-100 border-green-500 text-green-800"
-                              : "border-border text-muted-foreground hover:border-green-300 hover:text-green-700"
+                            "flex-1 py-2 px-1.5 rounded-xl border-2 transition-all text-center flex flex-col items-center gap-1",
+                            active ? meta.card : meta.idle
                           )}
                         >
-                          {labels[type]}
+                          <span className={cn("text-[11px] font-black w-6 h-6 flex items-center justify-center rounded-md leading-none shadow-sm", meta.badge)}>
+                            {meta.code}
+                          </span>
+                          <span className="text-[9px] font-semibold leading-tight">{meta.label}</span>
                         </button>
                       );
                     })}
