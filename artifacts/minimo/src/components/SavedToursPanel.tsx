@@ -826,11 +826,13 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                           )}
                         </Reorder.Group>
 
-                        {/* Add commune search */}
-                        <div className="relative">
+                        {/* Add commune search — inline results to avoid overflow-hidden clip */}
+                        <div className="flex flex-col">
                           <div className={cn(
                             "flex items-center gap-2 border-2 rounded-xl px-3 py-2 bg-white transition-all",
-                            editSearchOpen && editResults.length > 0 ? "border-orange-300" : "border-orange-100 hover:border-orange-200"
+                            editSearchOpen && editResults.length > 0
+                              ? "border-orange-300 rounded-b-none"
+                              : "border-orange-100 hover:border-orange-200"
                           )}>
                             {editFetching
                               ? <Loader2 className="w-3.5 h-3.5 text-orange-400 animate-spin shrink-0" />
@@ -839,6 +841,7 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                               type="text"
                               value={editQuery}
                               onChange={e => setEditQuery(e.target.value)}
+                              onFocus={() => editResults.length > 0 && setEditSearchOpen(true)}
                               placeholder="Ajouter une commune…"
                               className="flex-1 text-xs bg-transparent outline-none text-gray-800 placeholder:text-gray-400"
                             />
@@ -850,24 +853,24 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                             )}
                           </div>
 
-                          {/* Results dropdown */}
+                          {/* Inline results — no absolute positioning, no z-index/overflow issues */}
                           <AnimatePresence>
                             {editSearchOpen && editResults.length > 0 && (
                               <motion.div
-                                initial={{ opacity: 0, y: -4 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: -4 }}
-                                transition={{ duration: 0.12 }}
-                                className="absolute left-0 right-0 top-full mt-1 bg-white border border-orange-100 rounded-xl shadow-xl z-50 overflow-hidden"
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.15 }}
+                                className="overflow-hidden border-2 border-t-0 border-orange-300 rounded-b-xl bg-white"
                               >
                                 {editResults.map((c, i) => (
                                   <button
                                     key={`er-${i}`}
                                     onMouseDown={e => { e.preventDefault(); addEditStop(c); }}
-                                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-orange-50 transition-colors"
+                                    className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-orange-50 transition-colors border-t border-orange-100 first:border-t-0"
                                   >
-                                    <MapPin className="w-3 h-3 text-orange-400 shrink-0" />
-                                    <span className="flex-1 text-xs font-medium text-gray-800 truncate">{c.nom}</span>
+                                    <Plus className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+                                    <span className="flex-1 text-xs font-semibold text-gray-800 truncate">{c.nom}</span>
                                     <span className="text-[10px] text-gray-400 shrink-0">{c.codePostal}</span>
                                     <span className="text-[10px] text-gray-400 shrink-0">{c.departement}</span>
                                   </button>
