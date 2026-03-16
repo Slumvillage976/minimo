@@ -465,7 +465,7 @@ function VillageInfoPanel({ village, total, onClose }: { village: VillageStop; t
   const isEnd = village.order === total;
 
   return (
-    <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[280px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
+    <div className="absolute bottom-40 lg:bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[280px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
       <div className={`h-1 w-full ${isStart ? 'bg-primary' : isEnd ? 'bg-sky-500' : 'bg-gray-200'}`} />
       <div className="p-4">
         <div className="flex items-start justify-between gap-3">
@@ -648,16 +648,16 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanel
 
       {villages && villages.length > 0 && !selectedVillage && (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[999] bg-black/45 text-white text-xs px-3 py-1.5 rounded-full backdrop-blur-sm pointer-events-none select-none">
-          Cliquez sur un village pour voir les détails
+          Touchez un village pour voir les détails
         </div>
       )}
 
       {(!villages || villages.length === 0) && (!correctedStops || correctedStops.length === 0) && (
-        <div className="absolute inset-0 z-[500] flex items-end justify-center pb-10 pointer-events-none">
-          <div className="bg-white/90 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 px-6 py-4 text-center max-w-xs pointer-events-auto">
+        <div className="absolute inset-x-0 bottom-8 z-[500] flex items-end justify-center pointer-events-none px-4">
+          <div className="bg-white/92 backdrop-blur-md rounded-2xl shadow-xl border border-gray-100 px-5 py-3.5 text-center max-w-[280px] pointer-events-auto">
             <p className="font-bold text-gray-700 text-sm">Cherchez une commune ci-dessus</p>
             <p className="text-gray-400 text-xs mt-1 leading-relaxed">
-              ou configurez le parcours dans le panneau latéral
+              ou glissez le panneau vers le haut pour configurer la tournée
             </p>
           </div>
         </div>

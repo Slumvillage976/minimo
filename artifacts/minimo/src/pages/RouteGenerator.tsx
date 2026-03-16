@@ -5,6 +5,7 @@ import {
   Route,
   Loader2,
   ChevronDown,
+  ChevronUp,
   Globe2,
   Flag,
   ArrowRight,
@@ -285,6 +286,7 @@ export default function RouteGenerator() {
   const [saveState, setSaveState] = useState<Record<string, 'idle' | 'saving' | 'saved'>>({});
   const [saveNamePrompt, setSaveNamePrompt] = useState<{ key: string; defaultName: string; onConfirm: (name: string) => Promise<void> } | null>(null);
   const [saveNameValue, setSaveNameValue] = useState('');
+  const [mobilePanelExpanded, setMobilePanelExpanded] = useState(false);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const generateBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -324,10 +326,9 @@ export default function RouteGenerator() {
     setSelectedDept(commune.departement);
     setSelectedCommune('');
     setPendingCommune(commune);
-    // Scroll sidebar into view on mobile
-    setTimeout(() => {
-      sidebarRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 100);
+    setSidebarTab('generate');
+    // On mobile, expand the panel to show the selected commune
+    setMobilePanelExpanded(true);
   }, []);
 
   const handleGenerate = () => {
@@ -408,28 +409,59 @@ export default function RouteGenerator() {
   const isLoadingFromMap = !!pendingCommune;
 
   return (
-    <div className="flex flex-col lg:flex-row h-screen w-full overflow-hidden bg-background">
+    <div className="flex flex-col-reverse lg:flex-row h-[100svh] w-full overflow-hidden bg-background">
 
-      {/* ── Sidebar ── */}
-      <aside ref={sidebarRef} className="w-full lg:w-[420px] xl:w-[480px] shrink-0 border-r border-border/60 bg-white/90 backdrop-blur-2xl shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)] z-20 flex flex-col h-[50vh] lg:h-screen overflow-y-auto">
+      {/* ── Sidebar / Bottom sheet ── */}
+      <aside
+        ref={sidebarRef}
+        className={cn(
+          "w-full lg:w-[420px] xl:w-[480px] shrink-0 z-20 flex flex-col",
+          "bg-white/95 backdrop-blur-2xl",
+          "border-t lg:border-t-0 lg:border-r border-border/60",
+          "shadow-[0_-4px_28px_-6px_rgba(0,0,0,0.12)] lg:shadow-[8px_0_30px_-15px_rgba(0,0,0,0.1)]",
+          "overflow-hidden",
+          "transition-[height] duration-300 ease-in-out",
+          mobilePanelExpanded ? "h-[88svh] lg:h-screen" : "h-[136px] lg:h-screen",
+        )}
+      >
+        {/* Mobile drag handle */}
+        <button
+          className="lg:hidden flex flex-col items-center justify-center pt-2.5 pb-1 w-full touch-manipulation shrink-0 focus:outline-none"
+          onClick={() => setMobilePanelExpanded(v => !v)}
+          aria-label={mobilePanelExpanded ? 'Réduire le panneau' : 'Agrandir le panneau'}
+        >
+          <div className="w-10 h-1 rounded-full bg-border/60 mb-1" />
+        </button>
 
         {/* Header */}
-        <div className="p-6 lg:p-8 pb-4 border-b border-border/50 bg-white/50 sticky top-0 z-10 backdrop-blur-md">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center shadow-lg shadow-primary/20">
-              <Route className="w-5 h-5 text-white" />
+        <div className="shrink-0 border-b border-border/50 bg-white/50 backdrop-blur-md px-4 pb-3 lg:px-8 lg:pt-6 lg:pb-4">
+          <div className="flex items-center gap-3 mb-3 lg:mb-2">
+            <div className="w-8 h-8 lg:w-10 lg:h-10 rounded-xl bg-gradient-to-br from-primary to-primary/80 flex items-center justify-center shadow-lg shadow-primary/20 shrink-0">
+              <Route className="w-4 h-4 lg:w-5 lg:h-5 text-white" />
             </div>
-            <h1 className="text-2xl font-bold font-display text-foreground">Minimo</h1>
+            <div className="flex-1 min-w-0">
+              <h1 className="text-lg lg:text-2xl font-bold font-display text-foreground leading-tight">Minimo</h1>
+              <p className="hidden lg:block text-sm text-muted-foreground font-medium">
+                Planification logistique territoriale intelligente.
+              </p>
+            </div>
+            {/* Mobile expand/collapse chevron */}
+            <button
+              className="lg:hidden p-2 -mr-1 rounded-xl text-muted-foreground hover:text-foreground hover:bg-secondary/60 transition-colors touch-manipulation"
+              onClick={() => setMobilePanelExpanded(v => !v)}
+            >
+              {mobilePanelExpanded
+                ? <ChevronDown className="w-5 h-5" />
+                : <ChevronUp className="w-5 h-5" />
+              }
+            </button>
           </div>
-          <p className="text-sm text-muted-foreground font-medium mb-4">
-            Planification logistique territoriale intelligente.
-          </p>
           {/* Tab switcher */}
           <div className="flex bg-secondary/70 p-1 rounded-xl border border-border/50 gap-0.5">
             <button
-              onClick={() => { setSidebarTab('generate'); setCorrectedResult(null); setMapSavedTour(null); }}
+              onClick={() => { setSidebarTab('generate'); setCorrectedResult(null); setMapSavedTour(null); setMobilePanelExpanded(true); }}
               className={cn(
-                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
+                "flex-1 py-2.5 lg:py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1 touch-manipulation",
                 sidebarTab === 'generate'
                   ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
                   : "text-muted-foreground hover:text-foreground"
@@ -439,9 +471,9 @@ export default function RouteGenerator() {
               Générer
             </button>
             <button
-              onClick={() => { setSidebarTab('correct'); setMapSavedTour(null); }}
+              onClick={() => { setSidebarTab('correct'); setMapSavedTour(null); setMobilePanelExpanded(true); }}
               className={cn(
-                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
+                "flex-1 py-2.5 lg:py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1 touch-manipulation",
                 sidebarTab === 'correct'
                   ? "bg-white text-violet-600 shadow-sm ring-1 ring-black/5"
                   : "text-muted-foreground hover:text-foreground"
@@ -451,9 +483,9 @@ export default function RouteGenerator() {
               Corriger
             </button>
             <button
-              onClick={() => setSidebarTab('saved')}
+              onClick={() => { setSidebarTab('saved'); setMobilePanelExpanded(true); }}
               className={cn(
-                "flex-1 py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1",
+                "flex-1 py-2.5 lg:py-2 px-2 rounded-lg text-[11px] font-bold transition-all duration-200 flex items-center justify-center gap-1 touch-manipulation",
                 sidebarTab === 'saved'
                   ? "bg-white text-amber-600 shadow-sm ring-1 ring-black/5"
                   : "text-muted-foreground hover:text-foreground"
@@ -465,9 +497,12 @@ export default function RouteGenerator() {
           </div>
         </div>
 
+        {/* ── Scrollable content area ── */}
+        <div className="flex-1 overflow-y-auto overscroll-contain">
+
         {/* ── Onglet Corriger ── */}
         {sidebarTab === 'correct' && (
-          <div className="p-6 lg:p-8">
+          <div className="p-4 lg:p-8">
             <TourCorrectorPanel
               result={correctedResult}
               onResult={(r) => setCorrectedResult(r.stops.length > 0 ? r : null)}
@@ -499,7 +534,7 @@ export default function RouteGenerator() {
 
         {/* ── Onglet Mes tournées ── */}
         {sidebarTab === 'saved' && (
-          <div className="p-6 lg:p-8">
+          <div className="p-4 lg:p-8">
             <SavedToursPanel
               onViewOnMap={(tour) => {
                 setMapSavedTour(tour);
@@ -510,7 +545,7 @@ export default function RouteGenerator() {
 
         {/* ── Onglet Générer ── */}
         {sidebarTab === 'generate' && (
-        <div className="p-6 lg:p-8 flex flex-col gap-8">
+        <div className="p-4 lg:p-8 flex flex-col gap-6 lg:gap-8">
 
           {/* Bannière "depuis la carte" */}
           <AnimatePresence>
@@ -1040,10 +1075,11 @@ export default function RouteGenerator() {
         </div>
         )} {/* end sidebarTab === 'generate' */}
 
+        </div>{/* end scrollable content area */}
       </aside>
 
       {/* ── Map — toujours visible ── */}
-      <main className="flex-1 relative z-10 shadow-[-10px_0_30px_rgba(0,0,0,0.05)]">
+      <main className="flex-1 min-h-0 relative z-10">
         <MapPanel
           villages={routeInputMode === 'auto' && !mapSavedTour ? routeData?.villages : undefined}
           correctedStops={
