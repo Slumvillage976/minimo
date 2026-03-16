@@ -30,7 +30,7 @@ import {
 } from '@workspace/api-client-react';
 import { MapPanel, type SelectedMapCommune, type TourInfo } from '@/components/MapPanel';
 import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
-import { SavedToursPanel, type SavedTour } from '@/components/SavedToursPanel';
+import { SavedToursPanel, type SavedTour, type SavedStop } from '@/components/SavedToursPanel';
 import { saveTourToApi } from '@/lib/tourApi';
 import { cn } from '@/lib/utils';
 import type { GenerateRouteRequestMode, Commune, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
@@ -265,6 +265,20 @@ function CommuneSearch({ communes, value, onChange, disabled, isLoading }: Commu
   );
 }
 
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function hav(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const R = 6371;
+  const dLat = ((bLat - aLat) * Math.PI) / 180;
+  const dLng = ((bLng - aLng) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos((aLat * Math.PI) / 180) * Math.cos((bLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return R * 2 * Math.asin(Math.sqrt(a));
+}
+function calcRebalanceDist(stops: SavedStop[]): number {
+  let d = 0;
+  for (let i = 1; i < stops.length; i++) d += hav(stops[i - 1].lat, stops[i - 1].lng, stops[i].lat, stops[i].lng);
+  return Math.round(d * 10) / 10;
+}
+
 // ── Main Page ────────────────────────────────────────────────────────────────
 
 export default function RouteGenerator() {
@@ -284,6 +298,9 @@ export default function RouteGenerator() {
   const [manualRouteResult, setManualRouteResult] = useState<{ stops: CorrectedStop[]; totalDistance: number; unmatched: string[]; parsedCount: number; matchedCount: number } | null>(null);
   // Saved tours state
   const [mapSavedTour, setMapSavedTour] = useState<SavedTour | null>(null);
+  const [rebalanceMapData, setRebalanceMapData] = useState<{
+    stopsA: SavedStop[]; tourA: SavedTour; stopsB: SavedStop[]; tourB: SavedTour;
+  } | null>(null);
   const [saveState, setSaveState] = useState<Record<string, 'idle' | 'saving' | 'saved'>>({});
   const [saveNamePrompt, setSaveNamePrompt] = useState<{ key: string; defaultName: string; onConfirm: (name: string) => Promise<void> } | null>(null);
   const [saveNameValue, setSaveNameValue] = useState('');
@@ -538,7 +555,13 @@ export default function RouteGenerator() {
           <div className="p-4 lg:p-8">
             <SavedToursPanel
               onViewOnMap={(tour) => {
+                setRebalanceMapData(null);
                 setMapSavedTour(tour);
+              }}
+              onRebalanceMap={(stopsA, tourA, stopsB, tourB) => {
+                setMapSavedTour(null);
+                setRebalanceMapData({ stopsA, tourA, stopsB, tourB });
+                setMobilePanelExpanded(false);
               }}
             />
           </div>
@@ -1082,9 +1105,16 @@ export default function RouteGenerator() {
       {/* ── Map — toujours visible ── */}
       <main className="flex-1 min-h-0 relative z-10">
         <MapPanel
-          villages={routeInputMode === 'auto' && !mapSavedTour ? routeData?.villages : undefined}
+          villages={
+            rebalanceMapData
+              ? rebalanceMapData.stopsA.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order }))
+              : routeInputMode === 'auto' && !mapSavedTour ? routeData?.villages
+              : undefined
+          }
           correctedStops={
-            mapSavedTour
+            rebalanceMapData
+              ? rebalanceMapData.stopsB.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order, status: 'matched' as const, originalInput: s.name }))
+              : mapSavedTour
               ? mapSavedTour.stops.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order, status: 'matched' as const, originalInput: s.name }))
               : sidebarTab === 'correct' ? correctedResult?.stops
               : (sidebarTab === 'generate' && routeInputMode === 'manual') ? manualRouteResult?.stops
@@ -1092,7 +1122,9 @@ export default function RouteGenerator() {
           }
           onCommuneSelect={handleMapCommuneSelect}
           tourInfo={
-            mapSavedTour
+            rebalanceMapData
+              ? { name: rebalanceMapData.tourA.name, totalDistance: calcRebalanceDist(rebalanceMapData.stopsA), mode: rebalanceMapData.tourA.mode } as TourInfo
+              : mapSavedTour
               ? { name: mapSavedTour.name, totalDistance: mapSavedTour.totalDistance, mode: mapSavedTour.mode } as TourInfo
               : sidebarTab === 'correct' && correctedResult
               ? { name: 'Tournée corrigée IA', totalDistance: correctedResult.totalDistance, mode: 'corrected' } as TourInfo
@@ -1100,6 +1132,11 @@ export default function RouteGenerator() {
               ? { name: 'Tournée manuelle', totalDistance: manualRouteResult.totalDistance, mode: 'manual' } as TourInfo
               : routeInputMode === 'auto' && routeData
               ? { name: 'Tournée générée', totalDistance: Math.round(routeData.totalDistance), mode: 'generated' } as TourInfo
+              : undefined
+          }
+          correctedTourInfo={
+            rebalanceMapData
+              ? { name: rebalanceMapData.tourB.name, totalDistance: calcRebalanceDist(rebalanceMapData.stopsB), mode: rebalanceMapData.tourB.mode } as TourInfo
               : undefined
           }
         />

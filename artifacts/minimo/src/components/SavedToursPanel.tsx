@@ -56,6 +56,7 @@ export interface SavedTour {
 
 interface SavedToursPanelProps {
   onViewOnMap: (tour: SavedTour) => void;
+  onRebalanceMap?: (stopsA: SavedStop[], tourA: SavedTour, stopsB: SavedStop[], tourB: SavedTour) => void;
 }
 
 type SortKey = 'date_desc' | 'date_asc' | 'name_asc' | 'name_desc' | 'distance_asc' | 'distance_desc' | 'stops_asc' | 'stops_desc';
@@ -101,7 +102,7 @@ function calcDist(stops: SavedStop[]): number {
   return Math.round(d * 10) / 10;
 }
 
-export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
+export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanelProps) {
   const [tours, setTours] = useState<SavedTour[]>([]);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState<SortKey>('date_desc');
@@ -1216,18 +1217,33 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
             </div>
 
             {/* View on map row */}
-            <div className="grid grid-cols-2 divide-x divide-primary/10 border-t border-primary/10">
-              {compareTours.map((tour, idx) => (
-                <div key={tour.id} className="p-2">
+            <div className="border-t border-primary/10">
+              {/* Combined rebalance view */}
+              {onRebalanceMap && (
+                <div className="px-2 pt-2 pb-1">
                   <button
-                    onClick={() => onViewOnMap(tour)}
-                    className="w-full flex items-center justify-center gap-1.5 text-xs font-bold py-2 rounded-xl border border-primary/20 text-primary hover:bg-primary/5 transition-all"
+                    onClick={() => onRebalanceMap(localA, compareTours[0], localB, compareTours[1])}
+                    className="w-full flex items-center justify-center gap-2 text-xs font-bold py-2 rounded-xl bg-primary text-white hover:bg-primary/90 shadow-sm shadow-primary/30 transition-all"
                   >
                     <Map className="w-3.5 h-3.5" />
-                    Voir carte
+                    Visualiser les 2 tournées sur la carte
                   </button>
                 </div>
-              ))}
+              )}
+              {/* Individual tour views */}
+              <div className="grid grid-cols-2 divide-x divide-primary/10 pb-1">
+                {compareTours.map((tour, idx) => (
+                  <div key={tour.id} className="px-2 pb-1 pt-0.5">
+                    <button
+                      onClick={() => onViewOnMap(tour)}
+                      className="w-full flex items-center justify-center gap-1.5 text-[10px] font-bold py-1.5 rounded-lg border border-primary/20 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all"
+                    >
+                      <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", idx === 0 ? "bg-primary" : "bg-emerald-500")} />
+                      {tour.name.length > 14 ? tour.name.slice(0, 14) + '…' : tour.name}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </motion.div>
         )}

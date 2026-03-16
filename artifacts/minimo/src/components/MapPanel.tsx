@@ -229,6 +229,7 @@ interface MapPanelProps {
   correctedStops?: CorrectedStop[];
   onCommuneSelect?: (commune: SelectedMapCommune) => void;
   tourInfo?: TourInfo;
+  correctedTourInfo?: TourInfo;
 }
 
 // Haversine distance in km
@@ -626,11 +627,12 @@ function VillageInfoPanel({ village, villages, total, onClose, tourInfo }: {
 // ── Main panel ───────────────────────────────────────────────────────────────
 
 // ── Corrected stop marker icon ───────────────────────────────────────────────
-function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolean, isSelected = false) {
+function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolean, isSelected = false, isRebalanceB = false) {
   const base = isFirst || isLast ? 34 : 28;
   const size = isSelected ? base + 8 : base;
   let bg: string, border: string, text: string;
-  if (stop.status === 'matched') { bg = '#7c3aed'; border = '#fff'; text = '#fff'; }
+  if (isRebalanceB) { bg = isFirst ? '#16a34a' : isLast ? '#0ea5e9' : '#059669'; border = '#fff'; text = '#fff'; }
+  else if (stop.status === 'matched') { bg = '#7c3aed'; border = '#fff'; text = '#fff'; }
   else if (stop.status === 'fuzzy') { bg = '#f59e0b'; border = '#fff'; text = '#fff'; }
   else { bg = '#9ca3af'; border = '#fff'; text = '#fff'; }
   const label = isFirst ? '⚑' : isLast ? '★' : String(stop.order);
@@ -652,7 +654,7 @@ function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolea
   });
 }
 
-export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo }: MapPanelProps) {
+export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, correctedTourInfo }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
   const [selectedCorrected, setSelectedCorrected] = useState<CorrectedStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
@@ -749,13 +751,13 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo }
           <>
             <Polyline
               positions={correctedPositions}
-              pathOptions={{ color: '#7c3aed', weight: 3, opacity: 0.6, dashArray: '8 6', lineJoin: 'round', lineCap: 'round' }}
+              pathOptions={{ color: correctedTourInfo ? '#059669' : '#7c3aed', weight: 3, opacity: 0.6, dashArray: '8 6', lineJoin: 'round', lineCap: 'round' }}
             />
             {correctedStops.map((stop, i) => (
               <Marker
                 key={`corrected-${stop.postalCode}-${i}`}
                 position={[stop.lat, stop.lng]}
-                icon={makeCorrectedIcon(stop, i === 0, i === correctedStops.length - 1, selectedCorrected?.order === stop.order)}
+                icon={makeCorrectedIcon(stop, i === 0, i === correctedStops.length - 1, selectedCorrected?.order === stop.order, correctedTourInfo !== undefined)}
                 eventHandlers={{
                   click: () => {
                     setSelectedVillage(null);
@@ -791,6 +793,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo }
         const isFirst = idx === 0;
         const isLast = idx === sorted.length - 1;
         const statusMap: Record<string, string> = { matched: 'Correspondance exacte', fuzzy: 'Correspondance approx.', unmatched: 'Non localisé' };
+        const effectiveTourInfo = correctedTourInfo ?? tourInfo;
         return (
           <StopInfoPanel
             name={selectedCorrected.name}
@@ -800,13 +803,13 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo }
             order={selectedCorrected.order}
             total={correctedStops.length}
             onClose={() => setSelectedCorrected(null)}
-            tourInfo={tourInfo}
+            tourInfo={effectiveTourInfo}
             prevLat={prev?.lat}
             prevLng={prev?.lng}
             nextLat={next?.lat}
             nextLng={next?.lng}
-            accentColor={isFirst ? '#16a34a' : isLast ? '#0ea5e9' : '#7c3aed'}
-            statusLabel={statusMap[selectedCorrected.status ?? 'matched'] ?? undefined}
+            accentColor={correctedTourInfo ? '#059669' : (isFirst ? '#16a34a' : isLast ? '#0ea5e9' : '#7c3aed')}
+            statusLabel={correctedTourInfo ? undefined : (statusMap[selectedCorrected.status ?? 'matched'] ?? undefined)}
           />
         );
       })()}
