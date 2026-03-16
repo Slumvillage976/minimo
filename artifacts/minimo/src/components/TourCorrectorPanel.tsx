@@ -10,13 +10,16 @@ import {
   XCircle,
   FileText,
   RotateCcw,
-  ChevronRight,
   MapPin,
   Flag,
   Navigation,
   Pencil,
   Bookmark,
   BookmarkCheck,
+  ArrowRight,
+  RefreshCw,
+  ShieldCheck,
+  TriangleAlert,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
@@ -27,6 +30,25 @@ interface CorrectTourResult {
   unmatched: string[];
   parsedCount: number;
   matchedCount: number;
+}
+
+interface SubstitutionItem {
+  stopIndex: number;
+  original: { name: string; postalCode: string; lat: number; lng: number };
+  replacement: { name: string; postalCode: string; lat: number; lng: number };
+  alternatives: Array<{ name: string; postalCode: string; improvement_km: number }>;
+  detour_km: number;
+  improvement_km: number;
+  raison: string;
+}
+
+interface SubstitutionResult {
+  substitutions: SubstitutionItem[];
+  stops: CorrectedStop[];
+  totalDistance: number;
+  origDistance: number;
+  improvement: number;
+  message?: string;
 }
 
 interface TourCorrectorPanelProps {
@@ -53,6 +75,20 @@ async function callCorrectTour(rawText: string, departureCity?: string): Promise
   return res.json();
 }
 
+async function callSubstituteTour(stops: CorrectedStop[]): Promise<SubstitutionResult> {
+  const url = `${BASE_URL}api/tours/substitute`.replace('//', '/');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stops }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error((err as any).message || `Erreur ${res.status}`);
+  }
+  return res.json();
+}
+
 const PLACEHOLDER = `Exemples de formats acceptés :
 
 Bordeaux
@@ -69,6 +105,13 @@ export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState
   const [error, setError] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Substitution engine state
+  const [subLoading, setSubLoading] = useState(false);
+  const [subError, setSubError] = useState<string | null>(null);
+  const [subResult, setSubResult] = useState<SubstitutionResult | null>(null);
+  const [rejectedSubs, setRejectedSubs] = useState<Set<number>>(new Set());
+  const [subApplied, setSubApplied] = useState(false);
 
   const handleFileUpload = useCallback((file: File) => {
     setFileName(file.name);
@@ -95,6 +138,9 @@ export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState
     if (!text.trim()) return;
     setIsLoading(true);
     setError(null);
+    setSubResult(null);
+    setRejectedSubs(new Set());
+    setSubApplied(false);
     try {
       const data = await callCorrectTour(text, departureCity);
       onResult(data);
@@ -110,7 +156,83 @@ export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState
     setDepartureCity('');
     setFileName(null);
     setError(null);
+    setSubResult(null);
+    setRejectedSubs(new Set());
+    setSubApplied(false);
+    setSubError(null);
     onResult({ stops: [], totalDistance: 0, unmatched: [], parsedCount: 0, matchedCount: 0 });
+  };
+
+  const handleAnalyzeSubs = async () => {
+    if (!result?.stops?.length) return;
+    setSubLoading(true);
+    setSubError(null);
+    setSubResult(null);
+    setRejectedSubs(new Set());
+    setSubApplied(false);
+    try {
+      const data = await callSubstituteTour(result.stops);
+      setSubResult(data);
+    } catch (err: any) {
+      setSubError(err.message || 'Erreur lors de l\'analyse de substitution.');
+    } finally {
+      setSubLoading(false);
+    }
+  };
+
+  const toggleReject = (idx: number) => {
+    setRejectedSubs(prev => {
+      const next = new Set(prev);
+      next.has(idx) ? next.delete(idx) : next.add(idx);
+      return next;
+    });
+  };
+
+  const handleApplySubs = () => {
+    if (!subResult || !result) return;
+    const acceptedSubs = subResult.substitutions.filter((_, i) => !rejectedSubs.has(i));
+    if (acceptedSubs.length === 0) return;
+
+    // If all substitutions accepted, use the backend-computed corrected stops + distance directly
+    if (rejectedSubs.size === 0) {
+      onResult({
+        ...result,
+        stops: subResult.stops as CorrectedStop[],
+        totalDistance: subResult.totalDistance,
+      });
+      setSubApplied(true);
+      setSubResult(null);
+      return;
+    }
+
+    // Partial acceptance: apply accepted substitutions client-side
+    const newStops = result.stops.map((s) => {
+      const sub = acceptedSubs.find((sub) => sub.stopIndex === s.order - 1);
+      if (sub) {
+        return {
+          ...s,
+          name: sub.replacement.name,
+          postalCode: sub.replacement.postalCode,
+          lat: sub.replacement.lat,
+          lng: sub.replacement.lng,
+          status: 'fuzzy' as const,
+          originalInput: s.name,
+        };
+      }
+      return s;
+    });
+
+    // Approximate new distance: subtract each accepted improvement
+    const totalImprovement = acceptedSubs.reduce((sum, s) => sum + s.improvement_km, 0);
+    const newDist = Math.max(0, Math.round((result.totalDistance - totalImprovement) * 10) / 10);
+
+    onResult({
+      ...result,
+      stops: newStops,
+      totalDistance: newDist,
+    });
+    setSubApplied(true);
+    setSubResult(null);
   };
 
   const statusIcon = (status: string) => {
@@ -361,6 +483,181 @@ export function TourCorrectorPanel({ onResult, result, onEdit, onSave, saveState
                 ))}
               </div>
             </div>
+
+            {/* ── Village Substitution Engine ── */}
+            {result.stops.length >= 3 && (
+              <div className="flex flex-col gap-3">
+
+                {/* Trigger button */}
+                {!subResult && !subLoading && !subApplied && (
+                  <button
+                    onClick={handleAnalyzeSubs}
+                    className="w-full flex items-center justify-center gap-2 py-3 rounded-xl border-2 border-dashed border-orange-300 text-sm font-semibold text-orange-600 hover:bg-orange-50 hover:border-orange-500 transition-all"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    Analyser les substitutions de villages
+                  </button>
+                )}
+
+                {/* Applied confirmation */}
+                {subApplied && !subResult && (
+                  <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm font-semibold text-emerald-700">
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                    Substitutions appliquées — itinéraire mis à jour.
+                    <button
+                      onClick={() => { setSubApplied(false); }}
+                      className="ml-auto text-xs underline text-emerald-600 hover:text-emerald-800"
+                    >
+                      Réanalyser
+                    </button>
+                  </div>
+                )}
+
+                {/* Loading */}
+                {subLoading && (
+                  <div className="flex items-center gap-3 px-4 py-3 rounded-xl bg-orange-50 border border-orange-200">
+                    <Loader2 className="w-4 h-4 animate-spin text-orange-500 shrink-0" />
+                    <span className="text-sm text-orange-700 font-medium">Analyse géographique IA en cours…</span>
+                  </div>
+                )}
+
+                {/* Sub error */}
+                {subError && (
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-600">
+                    <XCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                    {subError}
+                  </div>
+                )}
+
+                {/* No substitutions — all good */}
+                {subResult && subResult.substitutions.length === 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex items-start gap-3 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 mt-0.5 shrink-0" />
+                    <div>
+                      <p className="text-sm font-semibold text-emerald-800">Tournée cohérente</p>
+                      <p className="text-xs text-emerald-600 mt-0.5">{subResult.message ?? 'Aucun village isolé détecté.'}</p>
+                    </div>
+                  </motion.div>
+                )}
+
+                {/* Substitution list */}
+                {subResult && subResult.substitutions.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="flex flex-col gap-3"
+                  >
+                    {/* Header */}
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-bold text-foreground flex items-center gap-2">
+                        <TriangleAlert className="w-4 h-4 text-orange-500" />
+                        {subResult.substitutions.length} substitution{subResult.substitutions.length > 1 ? 's' : ''} proposée{subResult.substitutions.length > 1 ? 's' : ''}
+                      </h4>
+                      <span className="text-xs text-muted-foreground">
+                        Gain total : <span className="font-bold text-emerald-600">−{subResult.improvement} km</span>
+                      </span>
+                    </div>
+
+                    {/* Each substitution */}
+                    <div className="flex flex-col gap-2">
+                      {subResult.substitutions.map((sub, idx) => {
+                        const rejected = rejectedSubs.has(idx);
+                        return (
+                          <div
+                            key={idx}
+                            className={cn(
+                              "rounded-xl border-2 p-3 transition-all",
+                              rejected
+                                ? "border-gray-200 bg-gray-50 opacity-60"
+                                : "border-orange-200 bg-orange-50"
+                            )}
+                          >
+                            {/* Stop name swap */}
+                            <div className="flex items-center gap-2 mb-2 flex-wrap">
+                              <span className={cn("text-sm font-semibold", rejected ? "line-through text-gray-400" : "line-through text-red-500")}>
+                                {sub.original.name}
+                              </span>
+                              <ArrowRight className={cn("w-3.5 h-3.5 shrink-0", rejected ? "text-gray-400" : "text-orange-400")} />
+                              <span className={cn("text-sm font-bold", rejected ? "text-gray-400" : "text-emerald-700")}>
+                                {sub.replacement.name}
+                              </span>
+                              <span className={cn(
+                                "text-xs px-1.5 py-0.5 rounded-md font-semibold ml-auto",
+                                rejected ? "bg-gray-100 text-gray-400" : "bg-emerald-100 text-emerald-700"
+                              )}>
+                                −{sub.improvement_km} km
+                              </span>
+                            </div>
+
+                            {/* Justification */}
+                            {sub.raison && (
+                              <p className={cn("text-xs mb-2 leading-relaxed", rejected ? "text-gray-400" : "text-orange-700")}>
+                                {sub.raison}
+                              </p>
+                            )}
+
+                            {/* Détour info */}
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs text-muted-foreground">
+                                Détour actuel : <span className="font-semibold text-red-500">+{sub.detour_km} km</span>
+                              </span>
+                              <button
+                                onClick={() => toggleReject(idx)}
+                                className={cn(
+                                  "text-xs px-2.5 py-1 rounded-lg font-medium border transition-all",
+                                  rejected
+                                    ? "border-gray-300 text-gray-500 hover:border-orange-300 hover:text-orange-600"
+                                    : "border-red-200 text-red-500 hover:bg-red-50 hover:border-red-400"
+                                )}
+                              >
+                                {rejected ? '↩ Réactiver' : '✕ Refuser'}
+                              </button>
+                            </div>
+
+                            {/* Alternatives (if any) */}
+                            {!rejected && sub.alternatives.length > 0 && (
+                              <div className="mt-2 pt-2 border-t border-orange-200">
+                                <p className="text-xs text-muted-foreground mb-1">Autres candidats :</p>
+                                <div className="flex flex-wrap gap-1">
+                                  {sub.alternatives.map((alt, ai) => (
+                                    <span key={ai} className="text-xs px-2 py-0.5 bg-white border border-orange-200 text-orange-700 rounded-md">
+                                      {alt.name} <span className="text-emerald-600 font-medium">−{alt.improvement_km} km</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Apply button */}
+                    {subResult.substitutions.length > rejectedSubs.size && (
+                      <button
+                        onClick={handleApplySubs}
+                        className="w-full flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-white text-sm bg-gradient-to-r from-orange-500 to-amber-500 shadow-md hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 transition-all"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        Appliquer {subResult.substitutions.length - rejectedSubs.size} substitution{subResult.substitutions.length - rejectedSubs.size > 1 ? 's' : ''}
+                      </button>
+                    )}
+
+                    {/* Re-analyze link */}
+                    <button
+                      onClick={() => setSubResult(null)}
+                      className="text-xs text-center text-muted-foreground hover:text-violet-600 transition-colors"
+                    >
+                      Fermer l'analyse
+                    </button>
+                  </motion.div>
+                )}
+              </div>
+            )}
 
             {/* Actions: Modifier + Enregistrer */}
             <div className="flex gap-2">
