@@ -28,7 +28,7 @@ import {
   useGetCommunes,
   useGenerateRoute,
 } from '@workspace/api-client-react';
-import { MapPanel, type SelectedMapCommune } from '@/components/MapPanel';
+import { MapPanel, type SelectedMapCommune, type TourInfo } from '@/components/MapPanel';
 import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
 import { SavedToursPanel, type SavedTour } from '@/components/SavedToursPanel';
 import { saveTourToApi } from '@/lib/tourApi';
@@ -1091,6 +1091,17 @@ export default function RouteGenerator() {
               : undefined
           }
           onCommuneSelect={handleMapCommuneSelect}
+          tourInfo={
+            mapSavedTour
+              ? { name: mapSavedTour.name, totalDistance: mapSavedTour.totalDistance, mode: mapSavedTour.mode } as TourInfo
+              : sidebarTab === 'correct' && correctedResult
+              ? { name: 'Tournée corrigée IA', totalDistance: correctedResult.totalDistance, mode: 'corrected' } as TourInfo
+              : sidebarTab === 'generate' && routeInputMode === 'manual' && manualRouteResult
+              ? { name: 'Tournée manuelle', totalDistance: manualRouteResult.totalDistance, mode: 'manual' } as TourInfo
+              : routeInputMode === 'auto' && routeData
+              ? { name: 'Tournée générée', totalDistance: Math.round(routeData.totalDistance), mode: 'generated' } as TourInfo
+              : undefined
+          }
         />
       </main>
 

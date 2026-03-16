@@ -218,11 +218,34 @@ export interface SelectedMapCommune {
   lng: number;
 }
 
+export interface TourInfo {
+  name: string;
+  totalDistance: number;
+  mode: 'auto' | 'manual' | 'corrected' | 'generated';
+}
+
 interface MapPanelProps {
   villages?: VillageStop[];
   correctedStops?: CorrectedStop[];
   onCommuneSelect?: (commune: SelectedMapCommune) => void;
+  tourInfo?: TourInfo;
 }
+
+// Haversine distance in km
+function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const R = 6371;
+  const dLat = ((bLat - aLat) * Math.PI) / 180;
+  const dLng = ((bLng - aLng) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos((aLat * Math.PI) / 180) * Math.cos((bLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return Math.round(R * 2 * Math.asin(Math.sqrt(a)) * 10) / 10;
+}
+
+const MODE_LABELS: Record<string, { label: string; color: string }> = {
+  auto:       { label: 'Automatique', color: '#16a34a' },
+  manual:     { label: 'Manuel',      color: '#059669' },
+  corrected:  { label: 'Corrigée IA', color: '#7c3aed' },
+  generated:  { label: 'Générée',     color: '#16a34a' },
+};
 
 // ── Auto-fit bounds ──────────────────────────────────────────────────────────
 
@@ -460,54 +483,154 @@ function MapSearchBarInner({ onCommuneSelect }: MapSearchBarProps) {
 
 // ── Village info panel ───────────────────────────────────────────────────────
 
-function VillageInfoPanel({ village, total, onClose }: { village: VillageStop; total: number; onClose: () => void }) {
-  const isStart = village.order === 1;
-  const isEnd = village.order === total;
+interface StopInfoPanelProps {
+  name: string;
+  postalCode: string;
+  lat: number;
+  lng: number;
+  order: number;
+  total: number;
+  onClose: () => void;
+  tourInfo?: TourInfo;
+  prevLat?: number;
+  prevLng?: number;
+  nextLat?: number;
+  nextLng?: number;
+  accentColor?: string;
+  statusLabel?: string;
+}
+
+function StopInfoPanel({
+  name, postalCode, lat, lng, order, total, onClose,
+  tourInfo, prevLat, prevLng, nextLat, nextLng,
+  accentColor, statusLabel,
+}: StopInfoPanelProps) {
+  const isStart = order === 1;
+  const isEnd = order === total;
+  const accent = accentColor ?? (isStart ? '#16a34a' : isEnd ? '#0ea5e9' : '#9ca3af');
+
+  const distToPrev = (prevLat != null && prevLng != null)
+    ? haversineKm(prevLat, prevLng, lat, lng) : null;
+  const distToNext = (nextLat != null && nextLng != null)
+    ? haversineKm(lat, lng, nextLat, nextLng) : null;
+
+  const modeInfo = tourInfo ? MODE_LABELS[tourInfo.mode] : null;
 
   return (
-    <div className="absolute bottom-40 lg:bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[280px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
-      <div className={`h-1 w-full ${isStart ? 'bg-primary' : isEnd ? 'bg-sky-500' : 'bg-gray-200'}`} />
-      <div className="p-4">
+    <div className="absolute bottom-40 lg:bottom-6 left-1/2 -translate-x-1/2 z-[1000] w-[290px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
+      {/* Tour identification stripe */}
+      {tourInfo && (
+        <div className="px-3.5 py-2 flex items-center gap-2 border-b border-gray-100"
+          style={{ background: `${modeInfo?.color}12` }}>
+          <div className="w-2 h-2 rounded-full shrink-0" style={{ background: modeInfo?.color }} />
+          <span className="flex-1 text-xs font-bold truncate" style={{ color: modeInfo?.color }}>
+            {tourInfo.name}
+          </span>
+          <span className="text-[10px] font-medium text-gray-400 shrink-0">
+            {tourInfo.totalDistance} km · {total} arrêts
+          </span>
+        </div>
+      )}
+
+      {/* Color accent bar */}
+      <div className="h-[3px] w-full" style={{ background: accent }} />
+
+      <div className="p-3.5">
+        {/* Stop header */}
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className={cn(
-              "w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shadow border-2 shrink-0",
-              isStart ? "bg-primary text-white border-white" :
-              isEnd ? "bg-sky-500 text-white border-white" :
-              "bg-white text-gray-700 border-gray-200"
-            )}>
-              {isStart ? '⚑' : isEnd ? '★' : village.order}
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold shadow-sm border-2 shrink-0"
+              style={{ background: accent, color: '#fff', borderColor: '#fff' }}
+            >
+              {isStart ? '⚑' : isEnd ? '★' : order}
             </div>
             <div>
-              <div className="font-bold text-gray-900 text-base leading-tight">{village.name}</div>
-              <div className="text-xs text-gray-400 mt-0.5">
-                {isStart ? 'Point de départ' : isEnd ? 'Destination finale' : `Étape ${village.order} / ${total}`}
+              <div className="font-bold text-gray-900 text-sm leading-tight">{name}</div>
+              <div className="text-[11px] text-gray-400 mt-0.5">
+                {statusLabel ?? (isStart ? 'Point de départ' : isEnd ? 'Destination finale' : `Étape ${order} / ${total}`)}
               </div>
             </div>
           </div>
           <button onClick={onClose}
-            className="text-gray-300 hover:text-gray-600 transition-colors p-1 rounded-md hover:bg-gray-100 shrink-0">
+            className="text-gray-300 hover:text-gray-600 transition-colors p-1 rounded-md hover:bg-gray-100 shrink-0 mt-0.5">
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-semibold px-2.5 py-1 bg-gray-100 text-gray-600 rounded-lg">{village.postalCode}</span>
-          <span className="text-xs text-gray-400">
-            {village.lat.toFixed(4)}°N, {Math.abs(village.lng).toFixed(4)}°{village.lng >= 0 ? 'E' : 'W'}
+
+        {/* Code postal + coords */}
+        <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold px-2 py-0.5 bg-gray-100 text-gray-600 rounded-md">{postalCode}</span>
+          <span className="text-[10px] text-gray-400">
+            {lat.toFixed(4)}°N, {Math.abs(lng).toFixed(4)}°{lng >= 0 ? 'E' : 'O'}
           </span>
         </div>
+
+        {/* Segment distances */}
+        {(distToPrev != null || distToNext != null) && (
+          <div className="mt-2.5 pt-2.5 border-t border-gray-100 flex items-center gap-3 text-[11px] text-gray-500">
+            {distToPrev != null && (
+              <div className="flex items-center gap-1">
+                <span className="text-gray-300">◀</span>
+                <span className="font-semibold text-gray-700">{distToPrev} km</span>
+                <span>depuis étape préc.</span>
+              </div>
+            )}
+            {distToNext != null && (
+              <div className="flex items-center gap-1">
+                <span className="font-semibold text-gray-700">{distToNext} km</span>
+                <span>→ étape suiv.</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
+  );
+}
+
+function VillageInfoPanel({ village, villages, total, onClose, tourInfo }: {
+  village: VillageStop;
+  villages: VillageStop[];
+  total: number;
+  onClose: () => void;
+  tourInfo?: TourInfo;
+}) {
+  const isStart = village.order === 1;
+  const isEnd = village.order === total;
+  const sorted = [...villages].sort((a, b) => a.order - b.order);
+  const idx = sorted.findIndex(v => v.order === village.order);
+  const prev = idx > 0 ? sorted[idx - 1] : null;
+  const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
+  const accent = isStart ? '#16a34a' : isEnd ? '#0ea5e9' : '#6b7280';
+
+  return (
+    <StopInfoPanel
+      name={village.name}
+      postalCode={village.postalCode}
+      lat={village.lat}
+      lng={village.lng}
+      order={village.order}
+      total={total}
+      onClose={onClose}
+      tourInfo={tourInfo}
+      prevLat={prev?.lat}
+      prevLng={prev?.lng}
+      nextLat={next?.lat}
+      nextLng={next?.lng}
+      accentColor={accent}
+    />
   );
 }
 
 // ── Main panel ───────────────────────────────────────────────────────────────
 
 // ── Corrected stop marker icon ───────────────────────────────────────────────
-function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolean) {
-  const size = isFirst || isLast ? 34 : 28;
+function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolean, isSelected = false) {
+  const base = isFirst || isLast ? 34 : 28;
+  const size = isSelected ? base + 8 : base;
   let bg: string, border: string, text: string;
-  if (stop.status === 'matched') { bg = '#16a34a'; border = '#fff'; text = '#fff'; }
+  if (stop.status === 'matched') { bg = '#7c3aed'; border = '#fff'; text = '#fff'; }
   else if (stop.status === 'fuzzy') { bg = '#f59e0b'; border = '#fff'; text = '#fff'; }
   else { bg = '#9ca3af'; border = '#fff'; text = '#fff'; }
   const label = isFirst ? '⚑' : isLast ? '★' : String(stop.order);
@@ -519,17 +642,19 @@ function makeCorrectedIcon(stop: CorrectedStop, isFirst: boolean, isLast: boolea
       border:2px solid ${border};
       border-radius:50%;
       display:flex; align-items:center; justify-content:center;
-      font-weight:700; font-size:11px;
-      box-shadow:0 2px 6px rgba(0,0,0,0.22);
+      font-weight:700; font-size:${size > 36 ? '13px' : '11px'};
+      box-shadow:0 2px 6px rgba(0,0,0,0.28);
       cursor:pointer;
+      ${isSelected ? 'outline:3px solid rgba(124,58,237,0.4);outline-offset:2px;' : ''}
     ">${label}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
 }
 
-export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanelProps) {
+export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo }: MapPanelProps) {
   const [selectedVillage, setSelectedVillage] = useState<VillageStop | null>(null);
+  const [selectedCorrected, setSelectedCorrected] = useState<CorrectedStop | null>(null);
   const defaultCenter: [number, number] = [46.5, 2.5];
 
   const polylinePositions = useMemo(
@@ -542,7 +667,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanel
     [correctedStops]
   );
 
-  useEffect(() => { setSelectedVillage(null); }, [villages, correctedStops]);
+  useEffect(() => { setSelectedVillage(null); setSelectedCorrected(null); }, [villages, correctedStops]);
 
   const createMarkerIcon = useCallback((village: VillageStop, isSelected: boolean) => {
     const isStart = village.order === 1;
@@ -630,7 +755,15 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanel
               <Marker
                 key={`corrected-${stop.postalCode}-${i}`}
                 position={[stop.lat, stop.lng]}
-                icon={makeCorrectedIcon(stop, i === 0, i === correctedStops.length - 1)}
+                icon={makeCorrectedIcon(stop, i === 0, i === correctedStops.length - 1, selectedCorrected?.order === stop.order)}
+                eventHandlers={{
+                  click: () => {
+                    setSelectedVillage(null);
+                    setSelectedCorrected(prev => prev?.order === stop.order ? null : stop);
+                  },
+                  mouseover: e => e.target.setZIndexOffset(100),
+                  mouseout: e => e.target.setZIndexOffset(0),
+                }}
               />
             ))}
             <MapBoundsManagerGeneric points={correctedStops.map(s => ({ lat: s.lat, lng: s.lng }))} />
@@ -638,19 +771,52 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanel
         )}
       </MapContainer>
 
-      {selectedVillage && villages && (
+      {/* Village info popup */}
+      {selectedVillage && villages && !selectedCorrected && (
         <VillageInfoPanel
           village={selectedVillage}
+          villages={villages}
           total={villages.length}
           onClose={() => setSelectedVillage(null)}
+          tourInfo={tourInfo}
         />
       )}
 
-      {villages && villages.length > 0 && !selectedVillage && (
+      {/* Corrected stop info popup */}
+      {selectedCorrected && correctedStops && !selectedVillage && (() => {
+        const sorted = [...correctedStops].sort((a, b) => a.order - b.order);
+        const idx = sorted.findIndex(s => s.order === selectedCorrected.order);
+        const prev = idx > 0 ? sorted[idx - 1] : null;
+        const next = idx < sorted.length - 1 ? sorted[idx + 1] : null;
+        const isFirst = idx === 0;
+        const isLast = idx === sorted.length - 1;
+        const statusMap: Record<string, string> = { matched: 'Correspondance exacte', fuzzy: 'Correspondance approx.', unmatched: 'Non localisé' };
+        return (
+          <StopInfoPanel
+            name={selectedCorrected.name}
+            postalCode={selectedCorrected.postalCode ?? ''}
+            lat={selectedCorrected.lat}
+            lng={selectedCorrected.lng}
+            order={selectedCorrected.order}
+            total={correctedStops.length}
+            onClose={() => setSelectedCorrected(null)}
+            tourInfo={tourInfo}
+            prevLat={prev?.lat}
+            prevLng={prev?.lng}
+            nextLat={next?.lat}
+            nextLng={next?.lng}
+            accentColor={isFirst ? '#16a34a' : isLast ? '#0ea5e9' : '#7c3aed'}
+            statusLabel={statusMap[selectedCorrected.status ?? 'matched'] ?? undefined}
+          />
+        );
+      })()}
+
+      {/* Hint bar — visible when no stop selected */}
+      {(villages?.length || correctedStops?.length) && !selectedVillage && !selectedCorrected ? (
         <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-[999] bg-black/45 text-white text-xs px-3 py-1.5 rounded-full backdrop-blur-sm pointer-events-none select-none">
-          Touchez un village pour voir les détails
+          Touchez un point pour voir les détails
         </div>
-      )}
+      ) : null}
 
       {(!villages || villages.length === 0) && (!correctedStops || correctedStops.length === 0) && (
         <div className="absolute inset-x-0 bottom-8 z-[500] flex items-end justify-center pointer-events-none px-4">
