@@ -23,6 +23,11 @@ import {
   ChevronRight,
   RotateCcw,
   Info,
+  ListOrdered,
+  ChevronUp,
+  ChevronDown,
+  Plus,
+  Search,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -118,6 +123,16 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
   const [savedA, setSavedA] = useState(false);
   const [savedB, setSavedB] = useState(false);
 
+  // ── Edit stops ──────────────────────────────────────────────────────────
+  const [editingTourId, setEditingTourId] = useState<number | null>(null);
+  const [editStops, setEditStops] = useState<SavedStop[]>([]);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editSaved, setEditSaved] = useState(false);
+  const [editQuery, setEditQuery] = useState('');
+  const [editResults, setEditResults] = useState<Array<{nom:string;codePostal:string;departement:string;lat:number;lng:number}>>([]);
+  const [editFetching, setEditFetching] = useState(false);
+  const [editSearchOpen, setEditSearchOpen] = useState(false);
+
   // ── Optimize single tour ────────────────────────────────────────────────
   const [optimizingId, setOptimizingId] = useState<number | null>(null);
   const [optimizeResults, setOptimizeResults] = useState<Record<number, {
@@ -209,6 +224,89 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
       setSavingOptimizedId(null);
     }
   };
+
+  // ── Edit stops handlers ──────────────────────────────────────────────────
+
+  const openEdit = (tour: SavedTour) => {
+    setEditingTourId(tour.id);
+    setEditStops([...tour.stops].sort((a, b) => a.order - b.order));
+    setEditSaved(false);
+    setEditQuery('');
+    setEditResults([]);
+    setEditSearchOpen(false);
+  };
+
+  const closeEdit = () => {
+    setEditingTourId(null);
+    setEditStops([]);
+    setEditQuery('');
+    setEditResults([]);
+    setEditSearchOpen(false);
+  };
+
+  const moveEditStop = (idx: number, dir: 'up' | 'down') => {
+    setEditStops(prev => {
+      const arr = [...prev];
+      const swap = dir === 'up' ? idx - 1 : idx + 1;
+      if (swap < 0 || swap >= arr.length) return prev;
+      [arr[idx], arr[swap]] = [arr[swap], arr[idx]];
+      return arr.map((s, i) => ({ ...s, order: i + 1 }));
+    });
+  };
+
+  const removeEditStop = (idx: number) => {
+    setEditStops(prev => prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, order: i + 1 })));
+  };
+
+  const addEditStop = (commune: { nom: string; codePostal: string; departement: string; lat: number; lng: number }) => {
+    setEditStops(prev => [
+      ...prev,
+      { name: commune.nom, postalCode: commune.codePostal, lat: commune.lat, lng: commune.lng, order: prev.length + 1 },
+    ]);
+    setEditQuery('');
+    setEditResults([]);
+    setEditSearchOpen(false);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingTourId) return;
+    const tour = tours.find(t => t.id === editingTourId);
+    if (!tour) return;
+    setEditSaving(true);
+    const dist = calcDist(editStops);
+    try {
+      const res = await fetch(`${BASE}/api/tours/${editingTourId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tour.name, stops: editStops, totalDistance: dist, stopCount: editStops.length }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setTours(prev => prev.map(t => t.id === editingTourId ? updated : t));
+        setEditSaved(true);
+        setTimeout(() => { closeEdit(); }, 800);
+      }
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  // Debounced commune search for edit panel
+  useEffect(() => {
+    if (editQuery.length < 2) { setEditResults([]); setEditSearchOpen(false); return; }
+    setEditFetching(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`${BASE}/api/communes/search?q=${encodeURIComponent(editQuery)}&limit=6`);
+        const data = await res.json();
+        setEditResults(data.communes ?? []);
+        setEditSearchOpen(true);
+      } finally {
+        setEditFetching(false);
+      }
+    }, 280);
+    return () => clearTimeout(t);
+  }, [editQuery]);
 
   const toggleCompare = (id: number) => {
     setCompareIds(prev => {
@@ -546,6 +644,18 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                         : <Sparkles className="w-3.5 h-3.5" />}
                     </button>
                     <button
+                      onClick={() => editingTourId === tour.id ? closeEdit() : openEdit(tour)}
+                      title="Modifier les arrêts"
+                      className={cn(
+                        "w-7 h-7 flex items-center justify-center rounded-lg transition-colors",
+                        editingTourId === tour.id
+                          ? "text-orange-600 bg-orange-50 hover:bg-orange-100"
+                          : "text-muted-foreground hover:text-orange-600 hover:bg-orange-50"
+                      )}
+                    >
+                      <ListOrdered className="w-3.5 h-3.5" />
+                    </button>
+                    <button
                       onClick={() => { setRenamingId(tour.id); setRenameValue(tour.name); }}
                       title="Renommer"
                       className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
@@ -561,6 +671,167 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
                     </button>
                   </div>
                 </div>
+
+                {/* ── Edit stops panel ── */}
+                <AnimatePresence>
+                  {editingTourId === tour.id && (
+                    <motion.div
+                      key={`edit-${tour.id}`}
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.25 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pt-2.5 border-t border-orange-200">
+                        {/* Header */}
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs font-bold text-orange-700 flex items-center gap-1.5">
+                            <ListOrdered className="w-3.5 h-3.5" />
+                            Modifier les arrêts
+                            <span className="font-normal text-orange-500">({editStops.length})</span>
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground">{calcDist(editStops)} km</span>
+                            <button
+                              onClick={handleSaveEdit}
+                              disabled={editSaving || editSaved || editStops.length === 0}
+                              className={cn(
+                                "flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all",
+                                editSaved
+                                  ? "bg-emerald-100 text-emerald-700 border-emerald-200"
+                                  : editSaving
+                                  ? "bg-orange-100 text-orange-400 border-orange-200 cursor-not-allowed"
+                                  : "bg-orange-600 text-white border-orange-600 hover:bg-orange-700"
+                              )}
+                            >
+                              {editSaved
+                                ? <><Check className="w-3 h-3" /> Sauvegardée</>
+                                : editSaving
+                                ? <><Loader2 className="w-3 h-3 animate-spin" /> Enregistrement…</>
+                                : <><Save className="w-3 h-3" /> Sauvegarder</>}
+                            </button>
+                            <button
+                              onClick={closeEdit}
+                              className="w-6 h-6 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Stop list */}
+                        <div className="flex flex-col gap-0.5 mb-2 max-h-60 overflow-y-auto pr-0.5">
+                          <AnimatePresence initial={false}>
+                            {editStops.map((stop, idx) => (
+                              <motion.div
+                                key={`edit-stop-${idx}-${stop.postalCode}`}
+                                layout
+                                initial={{ opacity: 0, x: -6 }}
+                                animate={{ opacity: 1, x: 0 }}
+                                exit={{ opacity: 0, x: -6, height: 0 }}
+                                transition={{ duration: 0.15 }}
+                                className="flex items-center gap-1.5 group rounded-lg px-2 py-1.5 bg-orange-50/50 border border-orange-100 hover:bg-orange-50 hover:border-orange-200 transition-all"
+                              >
+                                {/* Order badge */}
+                                <div className={cn(
+                                  "w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                                  idx === 0 ? "bg-primary text-white" : idx === editStops.length - 1 ? "bg-sky-500 text-white" : "bg-white border border-gray-200 text-gray-600"
+                                )}>
+                                  {idx === 0 ? '⚑' : idx === editStops.length - 1 ? '★' : idx + 1}
+                                </div>
+
+                                {/* Name */}
+                                <div className="flex-1 min-w-0">
+                                  <span className="text-xs font-medium text-foreground truncate block">{stop.name}</span>
+                                  <span className="text-[9px] text-muted-foreground">{stop.postalCode}</span>
+                                </div>
+
+                                {/* Reorder + remove */}
+                                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <button
+                                    onClick={() => moveEditStop(idx, 'up')}
+                                    disabled={idx === 0}
+                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors disabled:opacity-20"
+                                  >
+                                    <ChevronUp className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={() => moveEditStop(idx, 'down')}
+                                    disabled={idx === editStops.length - 1}
+                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors disabled:opacity-20"
+                                  >
+                                    <ChevronDown className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={() => removeEditStop(idx)}
+                                    className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </motion.div>
+                            ))}
+                          </AnimatePresence>
+                          {editStops.length === 0 && (
+                            <p className="text-xs text-muted-foreground/60 text-center py-3">Aucun arrêt — ajoutez-en ci-dessous</p>
+                          )}
+                        </div>
+
+                        {/* Add commune search */}
+                        <div className="relative">
+                          <div className={cn(
+                            "flex items-center gap-2 border-2 rounded-xl px-3 py-2 bg-white transition-all",
+                            editSearchOpen && editResults.length > 0 ? "border-orange-300" : "border-orange-100 hover:border-orange-200"
+                          )}>
+                            {editFetching
+                              ? <Loader2 className="w-3.5 h-3.5 text-orange-400 animate-spin shrink-0" />
+                              : <Plus className="w-3.5 h-3.5 text-orange-400 shrink-0" />}
+                            <input
+                              type="text"
+                              value={editQuery}
+                              onChange={e => setEditQuery(e.target.value)}
+                              placeholder="Ajouter une commune…"
+                              className="flex-1 text-xs bg-transparent outline-none text-gray-800 placeholder:text-gray-400"
+                            />
+                            {editQuery && (
+                              <button onClick={() => { setEditQuery(''); setEditResults([]); setEditSearchOpen(false); }}
+                                className="text-gray-400 hover:text-gray-600 transition-colors">
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Results dropdown */}
+                          <AnimatePresence>
+                            {editSearchOpen && editResults.length > 0 && (
+                              <motion.div
+                                initial={{ opacity: 0, y: -4 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: 0.12 }}
+                                className="absolute left-0 right-0 top-full mt-1 bg-white border border-orange-100 rounded-xl shadow-xl z-50 overflow-hidden"
+                              >
+                                {editResults.map((c, i) => (
+                                  <button
+                                    key={`er-${i}`}
+                                    onMouseDown={e => { e.preventDefault(); addEditStop(c); }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-orange-50 transition-colors"
+                                  >
+                                    <MapPin className="w-3 h-3 text-orange-400 shrink-0" />
+                                    <span className="flex-1 text-xs font-medium text-gray-800 truncate">{c.nom}</span>
+                                    <span className="text-[10px] text-gray-400 shrink-0">{c.codePostal}</span>
+                                    <span className="text-[10px] text-gray-400 shrink-0">{c.departement}</span>
+                                  </button>
+                                ))}
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* ── Optimization result panel ── */}
                 <AnimatePresence>
@@ -965,24 +1236,3 @@ export function SavedToursPanel({ onViewOnMap }: SavedToursPanelProps) {
   );
 }
 
-// Standalone save function — call from outside
-export async function saveTourToApi(payload: {
-  name: string;
-  mode: string;
-  stops: SavedStop[];
-  totalDistance: number;
-  stopCount?: number;
-  region?: string;
-  department?: string;
-}): Promise<SavedTour> {
-  const res = await fetch(`${BASE}/api/tours`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      ...payload,
-      stopCount: payload.stopCount ?? payload.stops.length,
-    }),
-  });
-  if (!res.ok) throw new Error('Erreur lors de la sauvegarde');
-  return res.json();
-}

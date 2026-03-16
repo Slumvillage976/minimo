@@ -30,7 +30,8 @@ import {
 } from '@workspace/api-client-react';
 import { MapPanel, type SelectedMapCommune } from '@/components/MapPanel';
 import { TourCorrectorPanel } from '@/components/TourCorrectorPanel';
-import { SavedToursPanel, saveTourToApi, type SavedTour } from '@/components/SavedToursPanel';
+import { SavedToursPanel, type SavedTour } from '@/components/SavedToursPanel';
+import { saveTourToApi } from '@/lib/tourApi';
 import { cn } from '@/lib/utils';
 import type { GenerateRouteRequestMode, Commune, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 
