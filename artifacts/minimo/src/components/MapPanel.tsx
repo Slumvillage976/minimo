@@ -285,6 +285,7 @@ function curvedArcPoints(
 
 // ── OSRM road route cache ────────────────────────────────────────────────────
 const osrmCache = new Map<string, [number, number][]>();
+const roadLabelsCache = new Map<string, RoadLabel[]>();
 
 // ── RoadReturnLine — fetches real road route from OSRM ───────────────────────
 interface RoadReturnLineProps {
@@ -298,26 +299,36 @@ interface RoadReturnLineProps {
 function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLineProps) {
   const [routePts, setRoutePts] = useState<[number, number][] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
   const cacheKey = `${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
 
   useEffect(() => {
     const cached = osrmCache.get(cacheKey);
-    if (cached) { setRoutePts(cached); setLoading(false); return; }
+    if (cached) {
+      setRoutePts(cached);
+      setRoadLabels(roadLabelsCache.get(cacheKey) ?? []);
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     const [fromLat, fromLng] = from;
     const [toLat, toLng] = to;
-    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true`;
 
     fetch(url)
       .then(r => r.json())
       .then(data => {
-        const coords = data?.routes?.[0]?.geometry?.coordinates;
+        const route = data?.routes?.[0];
+        const coords = route?.geometry?.coordinates;
         if (coords) {
           const pts: [number, number][] = coords.map(([lng, lat]: [number, number]) => [lat, lng]);
           osrmCache.set(cacheKey, pts);
           setRoutePts(pts);
+          const labels = route.legs ? extractRoadLabels(route.legs, 6) : [];
+          roadLabelsCache.set(cacheKey, labels);
+          setRoadLabels(labels);
         } else {
           setRoutePts(curvedArcPoints(from, to, 28, 0.28));
         }
@@ -364,6 +375,7 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
           })}
         />
       )}
+      {!loading && <RoadRefMarkers labels={roadLabels} />}
     </>
   );
 }
@@ -378,6 +390,7 @@ interface RoadTourLineProps {
 function RoadTourLine({ stops, color }: RoadTourLineProps) {
   const [routePts, setRoutePts] = useState<[number, number][] | null>(null);
   const [loading, setLoading] = useState(true);
+  const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
   const sorted = useMemo(() => [...stops].sort((a, b) => a.order - b.order), [stops]);
 
@@ -426,23 +439,34 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
       const cacheKey = 'tour:' + waypoints.join(';');
 
       const cached = osrmCache.get(cacheKey);
-      if (cached) { setRoutePts(cached); setLoading(false); return; }
+      if (cached) {
+        setRoutePts(cached);
+        setRoadLabels(roadLabelsCache.get(cacheKey) ?? []);
+        setLoading(false);
+        return;
+      }
 
-      // 3. Fetch OSRM route through mairie waypoints
-      const url = `https://router.project-osrm.org/route/v1/driving/${waypoints.join(';')}?overview=full&geometries=geojson`;
+      // 3. Fetch OSRM route through mairie waypoints (with steps for road ref labels)
+      const url = `https://router.project-osrm.org/route/v1/driving/${waypoints.join(';')}?overview=full&geometries=geojson&steps=true`;
       try {
         const r = await fetch(url);
         const data = await r.json();
-        const raw = data?.routes?.[0]?.geometry?.coordinates;
+        const route = data?.routes?.[0];
+        const raw = route?.geometry?.coordinates;
         if (raw) {
           const pts: [number, number][] = raw.map(([lng, lat]: [number, number]) => [lat, lng]);
           osrmCache.set(cacheKey, pts);
           setRoutePts(pts);
+          const labels = route.legs ? extractRoadLabels(route.legs, 10) : [];
+          roadLabelsCache.set(cacheKey, labels);
+          setRoadLabels(labels);
         } else {
           setRoutePts(fallback);
+          setRoadLabels([]);
         }
       } catch {
         setRoutePts(fallback);
+        setRoadLabels([]);
       } finally {
         setLoading(false);
       }
@@ -455,17 +479,20 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
   const displayPts = routePts ?? fallback;
 
   return (
-    <Polyline
-      positions={displayPts}
-      pathOptions={{
-        color,
-        weight: loading ? 2 : 3,
-        opacity: loading ? 0.35 : 0.65,
-        dashArray: loading ? '4 8' : undefined,
-        lineJoin: 'round',
-        lineCap: 'round',
-      }}
-    />
+    <>
+      <Polyline
+        positions={displayPts}
+        pathOptions={{
+          color,
+          weight: loading ? 2 : 3,
+          opacity: loading ? 0.35 : 0.65,
+          dashArray: loading ? '4 8' : undefined,
+          lineJoin: 'round',
+          lineCap: 'round',
+        }}
+      />
+      {!loading && <RoadRefMarkers labels={roadLabels} />}
+    </>
   );
 }
 
@@ -487,6 +514,68 @@ const ROAD_TYPE_CODE: Record<string, { code: string; bg: string; color: string }
   departementale: { code: 'D', bg: '#d97706', color: '#1a0f00' },
 };
 
+// ── Road ref badge helper ────────────────────────────────────────────────────
+interface RoadLabel { pos: [number, number]; ref: string; name: string; }
+
+function refStyle(ref: string): { bg: string; color: string } {
+  const prefix = ref.trim().charAt(0).toUpperCase();
+  if (prefix === 'A') return { bg: '#1d4ed8', color: '#fff' };   // Autoroute — blue
+  if (prefix === 'N') return { bg: '#dc2626', color: '#fff' };   // Nationale — red
+  if (prefix === 'D') return { bg: '#d97706', color: '#000' };   // Départementale — amber
+  if (prefix === 'E') return { bg: '#16a34a', color: '#fff' };   // Européenne — green
+  return { bg: '#475569', color: '#fff' };                        // Other — slate
+}
+
+/** Extract road ref labels from OSRM step data (all legs), capped & deduplicated. */
+function extractRoadLabels(legs: Array<{ steps: Array<{ name?: string; ref?: string; geometry?: { coordinates: [number, number][] }; distance?: number }> }>, maxLabels = 8): RoadLabel[] {
+  const labels: RoadLabel[] = [];
+  let lastRef = '';
+  for (const leg of legs) {
+    for (const step of leg.steps ?? []) {
+      const ref = (step.ref ?? '').trim();
+      if (!ref || ref === lastRef) continue;
+      const coords = step.geometry?.coordinates;
+      if (!coords?.length) continue;
+      const midCoord = coords[Math.floor(coords.length / 2)];
+      labels.push({ pos: [midCoord[1], midCoord[0]], ref, name: step.name ?? '' });
+      lastRef = ref;
+      if (labels.length >= maxLabels) return labels;
+    }
+  }
+  return labels;
+}
+
+/** Render road ref badges as Leaflet DivIcon Markers alongside a polyline. */
+function RoadRefMarkers({ labels }: { labels: RoadLabel[] }) {
+  return (
+    <>
+      {labels.map((l, i) => {
+        const style = refStyle(l.ref);
+        return (
+          <Marker
+            key={`ref-${i}-${l.ref}`}
+            position={l.pos}
+            interactive={false}
+            icon={L.divIcon({
+              className: '',
+              html: `<div style="
+                display:inline-flex;align-items:center;gap:3px;
+                background:${style.bg};color:${style.color};
+                padding:1px 5px 1px 3px;border-radius:6px;
+                font-size:9px;font-weight:900;white-space:nowrap;
+                box-shadow:0 1px 3px rgba(0,0,0,0.35);
+                border:1.5px solid rgba(255,255,255,0.6);
+                pointer-events:none;
+              ">${l.ref}</div>`,
+              iconAnchor: [0, 6],
+            })}
+          />
+        );
+      })}
+    </>
+  );
+}
+
 // ── DepartureRouteLine — fetches OSRM route from depot to first stop ─────────
 interface DepartureRouteLineProps {
   from: [number, number];   // depot [lat, lng]
@@ -501,21 +590,28 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
   const [loading, setLoading] = useState(true);
   const [distKm, setDistKm] = useState<number | null>(null);
   const [durationMin, setDurationMin] = useState<number | null>(null);
+  const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
   const exclude = ROAD_TYPE_EXCLUDE[roadType] ?? '';
   const cacheKey = `dep:${roadType}:${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
 
   useEffect(() => {
     const cached = osrmCache.get(cacheKey);
-    if (cached) { setRoutePts(cached); setLoading(false); return; }
+    if (cached) {
+      setRoutePts(cached);
+      setRoadLabels(roadLabelsCache.get(cacheKey) ?? []);
+      setLoading(false);
+      return;
+    }
 
     setLoading(true);
     setDistKm(null);
     setDurationMin(null);
+    setRoadLabels([]);
     const [fromLat, fromLng] = from;
     const [toLat, toLng] = to;
     const excludeParam = exclude ? `&exclude=${exclude}` : '';
-    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson${excludeParam}`;
+    const url = `https://router.project-osrm.org/route/v1/driving/${fromLng},${fromLat};${toLng},${toLat}?overview=full&geometries=geojson&steps=true${excludeParam}`;
 
     fetch(url)
       .then(r => r.json())
@@ -528,6 +624,9 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
           setRoutePts(pts);
           if (route.distance) setDistKm(Math.round(route.distance / 100) / 10);
           if (route.duration) setDurationMin(Math.round(route.duration / 60));
+          const labels = route.legs ? extractRoadLabels(route.legs, 6) : [];
+          roadLabelsCache.set(cacheKey, labels);
+          setRoadLabels(labels);
         } else {
           setRoutePts(curvedArcPoints(from, to, 28, 0.28));
         }
@@ -556,7 +655,7 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
           lineJoin: 'round',
         }}
       />
-      {/* Midpoint label with distance + road type */}
+      {/* Midpoint summary badge: road type code + distance + duration */}
       {!loading && distKm !== null && displayPts.length > 2 && (() => {
         const mid = displayPts[Math.floor(displayPts.length / 2)];
         return (
@@ -581,6 +680,8 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
           />
         );
       })()}
+      {/* Road ref badges alongside departure route */}
+      {!loading && <RoadRefMarkers labels={roadLabels} />}
     </>
   );
 }
