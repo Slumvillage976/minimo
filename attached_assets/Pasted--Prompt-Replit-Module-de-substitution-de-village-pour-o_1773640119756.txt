@@ -1,0 +1,62 @@
+# Prompt Replit — Module de substitution de village pour optimisation de tournée
+
+## Rôle
+Tu es un développeur full-stack senior spécialisé en optimisation logistique territoriale.
+Ta mission est d’ajouter dans l’application un module intelligent de **substitution de village** permettant de corriger une tournée existante en remplaçant un village par un autre plus cohérent géographiquement.
+
+## Objectif
+Créer une fonctionnalité capable de :
+- analyser une tournée village par village,
+- détecter les villages mal placés ou isolés,
+- proposer un ou plusieurs villages de substitution,
+- recalculer la cohérence de la tournée,
+- afficher clairement pourquoi la substitution est pertinente.
+
+## Contexte fonctionnel
+L’application gère des tournées logistiques composées d’une suite ordonnée de villages.
+Le but n’est pas seulement de calculer un itinéraire brut, mais de corriger une tournée selon une logique territoriale réaliste.
+
+La substitution de village doit respecter :
+- la continuité géographique,
+- la direction générale de la tournée,
+- la cohérence routière,
+- la proximité entre communes,
+- l’absence de retour arrière inutile.
+
+## Fonctionnalité attendue
+Ajouter un module nommé par exemple :
+
+`villageSubstitutionEngine`
+
+Ce module doit pouvoir :
+1. recevoir une liste ordonnée de villages,
+2. analyser chaque segment de tournée,
+3. détecter les anomalies de placement,
+4. chercher des villages alternatifs proches,
+5. calculer si la substitution améliore la tournée,
+6. renvoyer une version corrigée avec justification.
+
+## Entrées
+Le système doit accepter :
+- une tournée sous forme de liste ordonnée,
+- un point de départ,
+- un point d’arrivée,
+- une base de données de communes avec coordonnées géographiques,
+- si possible les relations de voisinage ou distances routières.
+
+### Exemple de structure d’entrée
+```json
+{
+  "start": "Village A",
+  "end": "Village Z",
+  "route": ["Village A", "Village B", "Village C", "Village D"],
+  "villagesDatabase": [
+    {
+      "name": "Village A",
+      "lat": 49.000,
+      "lng": 3.000,
+      "postalCode": "02100",
+      "department": "02"
+    }
+  ]
+}

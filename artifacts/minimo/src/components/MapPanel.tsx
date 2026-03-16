@@ -1,11 +1,213 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { MapContainer, TileLayer, Marker, Polyline, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Polyline, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { VillageStop, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 import { useSearchCommunes } from '@workspace/api-client-react';
-import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft } from 'lucide-react';
+import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft, Package } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+const BASE = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
+
+// ── Relay point types ─────────────────────────────────────────────────────────
+interface RelayPointData {
+  id: string;
+  name: string;
+  operator: string;
+  network: string;
+  lat: number;
+  lng: number;
+  address?: string;
+  city?: string;
+  postcode?: string;
+}
+
+const RELAY_NETWORKS: Record<string, { bg: string; text: string; border: string; label: string; short: string }> = {
+  'mondial-relay': { bg: '#FF6B35', text: '#fff', border: '#c94e1e', label: 'Mondial Relay', short: 'MR' },
+  'relais-colis':  { bg: '#1565C0', text: '#fff', border: '#0d47a1', label: 'Relais Colis',  short: 'RC' },
+  'pickup':        { bg: '#C62828', text: '#fff', border: '#8e0000', label: 'Pickup / DPD',  short: 'PU' },
+  'chronopost':    { bg: '#6A1B9A', text: '#fff', border: '#4a148c', label: 'Chronopost',    short: 'CP' },
+  'laposte':       { bg: '#F9A825', text: '#000', border: '#c17900', label: 'La Poste',      short: 'LP' },
+  'amazon':        { bg: '#FF9900', text: '#000', border: '#c97600', label: 'Amazon',        short: 'AZ' },
+  'other':         { bg: '#546E7A', text: '#fff', border: '#37474f', label: 'Autre',         short: 'R'  },
+};
+
+function createRelayIcon(network: string, selected = false): L.DivIcon {
+  const n = RELAY_NETWORKS[network] ?? RELAY_NETWORKS.other;
+  const size = selected ? 24 : 18;
+  return L.divIcon({
+    className: '',
+    html: `<div style="
+      width:${size}px; height:${size}px;
+      background:${n.bg}; color:${n.text};
+      border:2px solid ${selected ? '#fff' : n.border};
+      border-radius:4px;
+      display:flex; align-items:center; justify-content:center;
+      font-weight:800; font-size:${size > 20 ? '9px' : '7px'};
+      box-shadow:0 2px 8px rgba(0,0,0,${selected ? '0.5' : '0.28'});
+      cursor:pointer;
+      letter-spacing:-0.5px;
+      ${selected ? 'outline:3px solid rgba(255,255,255,0.5);outline-offset:1px;' : ''}
+    ">${n.short}</div>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+  });
+}
+
+// ── Relay layer (self-contained inside MapContainer) ─────────────────────────
+function RelayLayer() {
+  const map = useMap();
+  const [enabled, setEnabled] = useState(false);
+  const [relays, setRelays] = useState<RelayPointData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<RelayPointData | null>(null);
+  const [tooWide, setTooWide] = useState(false);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchRelays = useCallback(async () => {
+    const b = map.getBounds();
+    const s = b.getSouth(), w = b.getWest(), n = b.getNorth(), e = b.getEast();
+    if (n - s > 3 || e - w > 5) { setTooWide(true); setRelays([]); return; }
+    setTooWide(false);
+    setLoading(true);
+    try {
+      const params = new URLSearchParams({ south: String(s), west: String(w), north: String(n), east: String(e) });
+      const res = await fetch(`${BASE}/api/relay-points?${params}`);
+      if (res.ok) { const data = await res.json(); setRelays(data.points ?? []); }
+    } finally { setLoading(false); }
+  }, [map]);
+
+  useMapEvents({
+    moveend: () => {
+      if (!enabled) return;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(fetchRelays, 700);
+    },
+    zoomend: () => {
+      if (!enabled) return;
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      debounceRef.current = setTimeout(fetchRelays, 700);
+    },
+  });
+
+  useEffect(() => {
+    if (enabled) { fetchRelays(); }
+    else { setRelays([]); setSelected(null); setTooWide(false); }
+  }, [enabled]);
+
+  const networkGroups = useMemo(() => {
+    const g: Record<string, number> = {};
+    relays.forEach(r => { g[r.network] = (g[r.network] ?? 0) + 1; });
+    return g;
+  }, [relays]);
+
+  return (
+    <>
+      {/* Relay markers */}
+      {enabled && relays.map(r => (
+        <Marker
+          key={r.id}
+          position={[r.lat, r.lng]}
+          icon={createRelayIcon(r.network, selected?.id === r.id)}
+          eventHandlers={{
+            click: () => setSelected(prev => prev?.id === r.id ? null : r),
+            mouseover: e => e.target.setZIndexOffset(200),
+            mouseout: e => e.target.setZIndexOffset(0),
+          }}
+          zIndexOffset={selected?.id === r.id ? 300 : 10}
+        />
+      ))}
+
+      {/* Toggle button — positioned in top-right below zoom controls */}
+      <div className="absolute top-[72px] left-3 z-[1000] flex flex-col gap-1.5">
+        <button
+          onClick={() => setEnabled(e => !e)}
+          title={enabled ? 'Masquer les points relais' : 'Afficher les points relais'}
+          className={cn(
+            "w-9 h-9 rounded-lg shadow-md border flex items-center justify-center transition-all",
+            enabled
+              ? "bg-orange-500 border-orange-600 text-white shadow-orange-200"
+              : "bg-white border-gray-200 text-gray-600 hover:text-orange-500 hover:border-orange-300 hover:bg-orange-50"
+          )}
+        >
+          {loading
+            ? <Loader2 className="w-4 h-4 animate-spin" />
+            : <Package className="w-4 h-4" />}
+        </button>
+      </div>
+
+      {/* Legend + relay count — shown when enabled */}
+      {enabled && (
+        <div className="absolute bottom-16 left-3 z-[1000] bg-white/95 backdrop-blur-sm rounded-xl shadow-lg border border-gray-100 px-3 py-2.5 max-w-[180px]">
+          <div className="flex items-center gap-1.5 mb-2 border-b border-gray-100 pb-1.5">
+            <Package className="w-3 h-3 text-orange-500 shrink-0" />
+            <span className="text-[11px] font-bold text-gray-700">Points relais</span>
+            {tooWide
+              ? <span className="text-[9px] text-amber-600 ml-auto">Zoom +</span>
+              : <span className="text-[9px] text-gray-400 ml-auto">{relays.length}</span>}
+          </div>
+          {tooWide ? (
+            <p className="text-[10px] text-amber-600 leading-tight">Zoomez pour voir les points relais</p>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {Object.entries(RELAY_NETWORKS)
+                .filter(([k]) => k !== 'other' || networkGroups['other'] > 0)
+                .map(([k, v]) => {
+                  const count = networkGroups[k] ?? 0;
+                  if (count === 0 && k !== 'other') return null;
+                  return (
+                    <div key={k} className="flex items-center gap-1.5">
+                      <div
+                        style={{ background: v.bg, color: v.text, border: `1.5px solid ${v.border}` }}
+                        className="w-4 h-4 rounded-sm flex items-center justify-center text-[7px] font-bold shrink-0">
+                        {v.short}
+                      </div>
+                      <span className="text-[10px] text-gray-600 flex-1 truncate">{v.label}</span>
+                      <span className="text-[10px] font-bold text-gray-400">{count}</span>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+          <p className="text-[9px] text-gray-300 mt-2 leading-tight">Source: OpenStreetMap</p>
+        </div>
+      )}
+
+      {/* Selected relay popup */}
+      {selected && (
+        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-[1001] w-[240px] bg-white rounded-2xl shadow-2xl border border-gray-100 overflow-hidden">
+          <div className="h-1 w-full" style={{ background: RELAY_NETWORKS[selected.network]?.bg ?? '#546E7A' }} />
+          <div className="p-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-bold shrink-0"
+                  style={{ background: RELAY_NETWORKS[selected.network]?.bg, color: RELAY_NETWORKS[selected.network]?.text }}>
+                  {RELAY_NETWORKS[selected.network]?.short ?? 'R'}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-gray-900 leading-tight truncate">{selected.name}</p>
+                  <p className="text-[11px] text-gray-400 mt-0.5">{RELAY_NETWORKS[selected.network]?.label ?? 'Point Relais'}</p>
+                </div>
+              </div>
+              <button onClick={() => setSelected(null)}
+                className="text-gray-300 hover:text-gray-600 transition-colors p-0.5 rounded shrink-0">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {(selected.address || selected.city) && (
+              <div className="mt-2.5 flex items-start gap-1.5 text-xs text-gray-500">
+                <MapPin className="w-3 h-3 mt-0.5 shrink-0 text-gray-300" />
+                <span className="leading-snug">
+                  {[selected.address, selected.postcode, selected.city].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
 
 export interface SelectedMapCommune {
   nom: string;
@@ -392,6 +594,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect }: MapPanel
 
         <MapSearchBarInner onCommuneSelect={onCommuneSelect} />
         <ZoomControls villages={villages} />
+        <RelayLayer />
 
         {/* Normal generated route */}
         {villages && villages.length > 0 && (
