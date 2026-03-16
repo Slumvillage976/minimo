@@ -1,0 +1,129 @@
+Substitution des villages – Règles AppDelivery
+1️⃣ Objectif de la substitution
+La substitution permet de :
+réduire les détours inutiles
+éviter les zigzags
+rapprocher un village d’une tournée plus logique
+équilibrer les temps de tournée
+rapprocher les villages de leur hub ou point relais
+En résumé :
+👉 un village doit appartenir à la tournée qui passe naturellement par sa zone.
+2️⃣ Règle principale : proximité géographique
+Un village peut être déplacé vers une autre tournée si :
+Copier le code
+
+distance(village → tournée B)
+<
+distance(village → tournée A)
+Exemple :
+Village : Vendeuil
+distance tournée A = 18 km
+distance tournée B = 6 km
+➡️ Le village doit être substitué vers tournée B.
+3️⃣ Règle du corridor routier (logique GLS)
+Un village appartient à la tournée qui suit le même axe routier.
+Exemples d’axes :
+Axe
+Exemple
+corridor Saint-Quentin
+Montescourt → Tergnier
+corridor La Fère
+Beautor → Ribemont
+corridor Saint-Gobain
+Folembray → Coucy
+Si un village se trouve sur l’axe naturel d’une tournée, il doit être rattaché à cette tournée.
+4️⃣ Règle du zigzag
+Un village doit être substitué si sa position crée :
+un retour arrière
+une branche isolée
+une cassure dans la tournée
+Exemple :
+Copier le code
+
+A → B → C → D → E
+         ↘ village isolé
+➡️ ce village doit être transféré à une tournée plus proche.
+5️⃣ Règle du point relais
+Un village peut être substitué si :
+Copier le code
+
+distance(village → point relais autre tournée)
+<
+distance(village → point relais actuel)
+Seuil recommandé :
+Copier le code
+
+≤ 10 km
+6️⃣ Règle du hub chauffeur
+Si un village est plus proche du hub principal d’un autre chauffeur, il peut être substitué.
+Exemple :
+Hub
+Zone
+Beautor
+vallée Oise
+Tergnier
+corridor Saint-Quentin
+Saint-Gobain
+forêt / Coucy
+7️⃣ Règle de cohérence de tournée
+La substitution doit améliorer au moins un critère :
+temps total
+kilomètres
+fluidité
+nombre de détours
+Sinon :
+❌ la substitution est refusée.
+8️⃣ Règle de non-chevauchement
+Un village ne peut appartenir qu’à une seule tournée.
+Après substitution :
+Copier le code
+
+liste villages tournée A
+∩
+liste villages tournée B
+=
+∅
+9️⃣ Règle de stabilité
+Pour éviter des changements constants :
+Un village ne peut être substitué que si le gain est :
+Copier le code
+
+> 5 minutes
+ou
+> 5 km
+🔟 Logique finale
+La substitution suit cette hiérarchie :
+Copier le code
+
+1. cohérence routière
+2. proximité géographique
+3. point relais
+4. hub chauffeur
+5. optimisation du temps
+Exemple concret (dans tes tournées)
+Vendeuil
+Avant
+Copier le code
+
+Tournée A
+Analyse :
+proche Moy-de-l'Aisne
+proche corridor Tergnier
+Résultat :
+Copier le code
+
+substitution → tournée B
+Gain :
+Copier le code
+
+-12 km
+-15 minutes
+⚙️ Résumé simple
+Un village est substitué si :
+Copier le code
+
+plus proche
++
+plus logique routièrement
++
+améliore la tournée

@@ -213,27 +213,53 @@ router.post("/tours/rebalance", async (req, res) => {
       messages: [
         {
           role: "user",
-          content: `Tu es un expert en logistique et optimisation de tournées françaises.
+          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles officielles de substitution.
 
-Tu as deux tournées de livraison : "${nameA}" (A, actuellement ${stopsA.length} arrêts) et "${nameB}" (B, actuellement ${stopsB.length} arrêts).
-Total : ${total} arrêts à redistribuer.
+TOURNÉES :
+- "${nameA}" (A) : actuellement ${stopsA.length} arrêts
+- "${nameB}" (B) : actuellement ${stopsB.length} arrêts
+- Total à redistribuer : ${total} arrêts
 
-Voici tous les arrêts avec leurs coordonnées géographiques :
-
+ARRÊTS (avec origine et coordonnées GPS) :
 ${stopList}
 
-OBJECTIF DOUBLE (les deux critères sont obligatoires) :
-1. ÉQUILIBRE DE CHARGE : chaque tournée doit avoir entre ${minA} et ${maxA} arrêts. C'est une contrainte stricte. Les livreurs doivent avoir des volumes comparables. La tournée A doit recevoir ${minA}–${maxA} arrêts et la tournée B ${minB}–${maxB} arrêts.
-2. COHÉRENCE GÉOGRAPHIQUE : les arrêts d'une même tournée doivent être géographiquement proches (minimise les détours). Regroupe les communes voisines ensemble.
+═══ RÈGLES DE SUBSTITUTION (par ordre de priorité) ═══
 
-Règles supplémentaires :
-- Chaque arrêt figure dans exactement UNE tournée.
-- Tu peux déplacer des arrêts d'une tournée à l'autre si c'est logique géographiquement ET si cela respecte l'équilibre de charge.
-- Priorité : d'abord respecter l'équilibre (${minA}–${maxA} arrêts par tournée), ensuite optimiser la géographie.
+1. COHÉRENCE ROUTIÈRE [priorité 1]
+   Un village appartient à la tournée qui suit naturellement le même axe routier.
+   Identifie les corridors naturels (ex : axe Saint-Quentin, corridor La Fère, axe Oise, forêt Saint-Gobain) et rattache chaque village à la tournée de son corridor.
 
-Renvoie UNIQUEMENT un objet JSON valide :
+2. PROXIMITÉ GÉOGRAPHIQUE [priorité 2]
+   Un village doit être transféré vers la tournée B si :
+   distance(village → tournée B) < distance(village → tournée A)
+   Le gain doit être STRICTEMENT > 5 km (règle de stabilité) pour justifier un changement.
+   Si le gain ≤ 5 km, conserve le village dans sa tournée d'origine.
+
+3. POINT RELAIS [priorité 3]
+   Si un village est à ≤ 10 km d'un point relais d'une autre tournée (plus proche que son point relais actuel), il peut y être rattaché.
+
+4. HUB CHAUFFEUR [priorité 4]
+   Si un village est nettement plus proche du hub de départ d'un autre chauffeur, il peut être transféré.
+
+5. ANTI-ZIGZAG [priorité 5]
+   Si un village crée un retour arrière, une branche isolée ou une cassure dans la séquence, il doit être transféré à la tournée dont il prolonge naturellement le trajet.
+
+═══ CONTRAINTES OBLIGATOIRES ═══
+
+ÉQUILIBRE DE CHARGE (non négociable) :
+- Tournée A : entre ${minA} et ${maxA} arrêts
+- Tournée B : entre ${minB} et ${maxB} arrêts
+- Les livreurs doivent avoir des volumes comparables. Ne vide pas une tournée au profit de l'autre.
+
+NON-CHEVAUCHEMENT : chaque village figure dans exactement UNE tournée.
+
+STABILITÉ : ne déplace un village que si le gain géographique est réel et > 5 km. Les petits écarts ne justifient pas de changement.
+
+═══ FORMAT DE RÉPONSE ═══
+
+Renvoie UNIQUEMENT ce JSON valide :
 {
-  "raisonnement": "Explication (2-3 phrases) de ta logique, mentionnant l'équilibre obtenu",
+  "raisonnement": "2-3 phrases expliquant les corridors identifiés, les transferts effectués et l'équilibre obtenu (ex: X arrêts chacune)",
   "tourA": ["NomCommune1", "NomCommune2", ...],
   "tourB": ["NomCommune3", "NomCommune4", ...]
 }

@@ -210,29 +210,39 @@ router.post("/tours/substitute", async (req, res): Promise<void> => {
       messages: [
         {
           role: "user",
-          content: `Tu es un expert en logistique de tournées françaises (géographie, cohérence routière, continuité territoriale).
+          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu valides des substitutions de villages dans une tournée selon les règles officielles.
 
-Tournée actuelle (${stops.length} arrêts, ${origDist} km) :
+TOURNÉE ACTUELLE (${stops.length} arrêts, ${origDist} km) :
 ${tourSummary}
 
-Villages potentiellement mal placés détectés algorithmiquement :
+VILLAGES MAL PLACÉS DÉTECTÉS (détour algorithmique confirmé) :
 ${issueSummary}
 
-Pour chaque cas [0], [1], etc., évalue si la substitution est géographiquement pertinente.
+═══ RÈGLES DE SUBSTITUTION À APPLIQUER (hiérarchie officielle) ═══
+
+1. COHÉRENCE ROUTIÈRE [priorité 1] : un village appartient à la tournée qui suit son axe routier naturel (corridor Saint-Quentin, axe La Fère, axe Oise, forêt Saint-Gobain, etc.). Si le village est sur l'axe naturel de la tournée malgré le détour apparent, NE PAS substituer.
+
+2. PROXIMITÉ GÉOGRAPHIQUE [priorité 2] : confirme la substitution si le candidat est géographiquement plus proche des voisins du village retiré (entre prev et next). Le gain doit être > 5 km (déjà filtré algorithmiquement).
+
+3. ANTI-ZIGZAG [priorité 3] : si le village crée un retour arrière ou une branche isolée dans la séquence, la substitution est justifiée même si le gain semble modeste.
+
+4. STABILITÉ : si le gain réel est ≤ 5 km ou si le village est un point obligatoire (cul-de-sac, zone industrielle isolée), mettre "confirmer": false.
+
+5. COHÉRENCE TERRITORIALE : préfère le candidat qui s'inscrit dans le même axe ou couloir géographique que les arrêts prev/next.
+
+Pour chaque cas [0], [1], etc., applique cette hiérarchie et choisis le meilleur candidat parmi ceux listés.
+
 Réponds UNIQUEMENT en JSON :
 {
   "evaluations": [
     {
       "index": 0,
       "confirmer": true,
-      "meilleur_choix": "Nom exact du meilleur candidat de remplacement",
-      "raison": "Justification géographique courte (max 20 mots)"
+      "meilleur_choix": "Nom exact du meilleur candidat de remplacement (parmi les candidats listés uniquement)",
+      "raison": "Justification courte (max 20 mots) mentionnant la règle appliquée"
     }
   ]
-}
-
-Si un village est déjà bien placé malgré le détour apparent (ex: point obligatoire, route en cul-de-sac), mets "confirmer": false.
-Choisis "meilleur_choix" parmi les candidats listés uniquement.`,
+}`,
         },
       ],
     });
