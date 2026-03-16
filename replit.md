@@ -21,11 +21,17 @@ pnpm workspace monorepo using TypeScript. Each package manages its own dependenc
 A French territorial logistics planning application that generates optimized tours between French communes.
 
 ### Key Features
-- Select region → department → starting commune
-- Choose number of villages (2–35) and generation mode (logical/random)
-- Logical mode: nearest-neighbor algorithm
+- Select region → department → starting commune (Dépôt livreur)
+- Choose number of villages (2–35) and generation mode (logical/random/corridor)
+- Logical mode: nearest-neighbor algorithm from depot
 - Random mode: randomized route selection
+- **Corridor mode**: hub detection (centroid-closest commune) + k-means geographic clustering + corridor sweep (Minimo spec §2, §4.1, §4.4)
 - Interactive Leaflet map with numbered markers and polylines
+- Fin de tournée: retour au dépôt ou autre ville (with return distance calculation)
+- Saved tours: list, rename, delete, compare, rebalance (AI-powered with corridor rules)
+- AI tour correction (Claude Haiku) with fuzzy geocoding and Nominatim fallback
+- AI single-tour optimization (nearest-neighbor + 2-opt)
+- AI rebalancing with depot/hub/corridor distinction (Minimo spec §2, §4.1)
 
 ### Data
 - 163 French communes across 7 regions and 18 departments seeded in PostgreSQL

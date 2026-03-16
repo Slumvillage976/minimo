@@ -15,4 +15,5 @@ export type GenerateRouteRequestMode =
 export const GenerateRouteRequestMode = {
   logical: "logical",
   random: "random",
+  corridor: "corridor",
 } as const;

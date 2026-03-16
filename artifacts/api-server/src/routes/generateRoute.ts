@@ -5,6 +5,8 @@ import { GenerateRouteBody, GenerateRouteResponse } from "@workspace/api-zod";
 import {
   generateLogicalRoute,
   generateRandomRoute,
+  generateCorridorRoute,
+  detectHub,
   calculateTotalDistance,
   type Village,
 } from "../lib/routeGenerator.js";
@@ -61,13 +63,21 @@ router.post("/generate-route", async (req, res): Promise<void> => {
   const actualCount = Math.min(villageCount, allCommunes.length);
 
   let route: Village[];
-  if (mode === "logical") {
+  if (mode === "corridor") {
+    // Corridor mode: hub-aware, geographically clustered (Minimo spec §4.4, §5, §6)
+    route = generateCorridorRoute(startVillageFormatted, candidates, actualCount);
+  } else if (mode === "logical") {
     route = generateLogicalRoute(startVillageFormatted, candidates, actualCount);
   } else {
     route = generateRandomRoute(startVillageFormatted, candidates, actualCount);
   }
 
   const totalDistance = calculateTotalDistance(route);
+
+  // Detect and expose the zone hub (distinct from depot per Minimo spec §2, §4.1)
+  const hubVillage = mode === "corridor"
+    ? (route.length > 1 ? detectHub(route.slice(1)) : route[0])
+    : null;
 
   const villages = route.map((v, i) => ({
     name: v.name,

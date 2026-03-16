@@ -217,11 +217,18 @@ router.post("/tours/rebalance", async (req, res) => {
       messages: [
         {
           role: "user",
-          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles officielles de substitution.
+          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles de Minimo.
+
+═══ DÉFINITIONS CLÉS (ne pas confondre) ═══
+
+DÉPÔT : point réel de départ du chauffeur (peut être hors de la zone desservie).
+HUB : premier pôle logistique structurant À L'INTÉRIEUR de la zone de tournée (centroïde local, organise les villages du secteur).
+CORRIDOR : axe logistique regroupant des communes selon leur continuité routière et spatiale.
+Un dépôt n'est jamais un hub. Le hub structure la logique territoriale.
 
 TOURNÉES :
-- "${nameA}" (A) : actuellement ${stopsA.length} arrêts${depotA ? ` — Dépôt : ${depotA.name} (lat=${depotA.lat.toFixed(4)}, lng=${depotA.lng.toFixed(4)})` : ''}
-- "${nameB}" (B) : actuellement ${stopsB.length} arrêts${depotB ? ` — Dépôt : ${depotB.name} (lat=${depotB.lat.toFixed(4)}, lng=${depotB.lng.toFixed(4)})` : ''}
+- "${nameA}" (A) : actuellement ${stopsA.length} arrêts${depotA ? ` — Dépôt : ${depotA.name} (lat=${depotA.lat.toFixed(4)}, lng=${depotA.lng.toFixed(4)}) — Hub estimé : commune la plus centrale de A` : ''}
+- "${nameB}" (B) : actuellement ${stopsB.length} arrêts${depotB ? ` — Dépôt : ${depotB.name} (lat=${depotB.lat.toFixed(4)}, lng=${depotB.lng.toFixed(4)}) — Hub estimé : commune la plus centrale de B` : ''}
 - Total à redistribuer : ${total} arrêts
 
 ARRÊTS (avec origine et coordonnées GPS) :
@@ -229,41 +236,41 @@ ${stopList}
 
 ═══ RÈGLES DE SUBSTITUTION (par ordre de priorité) ═══
 
-1. COHÉRENCE ROUTIÈRE [priorité 1]
-   Un village appartient à la tournée qui suit naturellement le même axe routier.
-   Identifie les corridors naturels (ex : axe Saint-Quentin, corridor La Fère, axe Oise, forêt Saint-Gobain) et rattache chaque village à la tournée de son corridor.
+1. COHÉRENCE ROUTIÈRE / CORRIDOR [priorité 1]
+   Un village appartient au corridor qui suit naturellement le même axe routier.
+   Identifie les corridors principaux (axes structurants) et secondaires (branches de desserte) pour chaque tournée.
+   Rattache chaque village à la tournée dont le corridor le prolonge naturellement.
+   Les villages d'un même corridor ne doivent jamais être scindés sans raison impérative.
 
 2. PROXIMITÉ GÉOGRAPHIQUE [priorité 2]
-   Un village doit être transféré vers la tournée B si :
-   distance(village → tournée B) < distance(village → tournée A)
-   Le gain doit être STRICTEMENT > 5 km (règle de stabilité) pour justifier un changement.
-   Si le gain ≤ 5 km, conserve le village dans sa tournée d'origine.
+   Transfère un village vers l'autre tournée seulement si le gain est STRICTEMENT > 5 km.
+   En dessous de 5 km, conserve le village dans sa tournée d'origine (règle de stabilité).
 
 3. POINT RELAIS [priorité 3]
-   Si un village est à ≤ 10 km d'un point relais d'une autre tournée (plus proche que son point relais actuel), il peut y être rattaché.
+   Un village à ≤ 10 km d'un point relais d'une autre tournée peut y être rattaché s'il est plus proche de ce relais que du sien.
 
-4. HUB CHAUFFEUR [priorité 4]
-   Si un village est nettement plus proche du hub de départ d'un autre chauffeur, il peut être transféré.
+4. HUB [priorité 4]
+   Un village nettement plus proche du hub interne d'une autre tournée peut être transféré.
+   Rappel : le hub est la commune centrale de la zone (pas le dépôt du chauffeur).
 
 5. ANTI-ZIGZAG [priorité 5]
-   Si un village crée un retour arrière, une branche isolée ou une cassure dans la séquence, il doit être transféré à la tournée dont il prolonge naturellement le trajet.
+   Un village créant un retour arrière, une branche isolée ou une cassure de séquence doit être transféré à la tournée qui prolonge son axe naturellement.
 
 ═══ CONTRAINTES OBLIGATOIRES ═══
 
 ÉQUILIBRE DE CHARGE (non négociable) :
 - Tournée A : entre ${minA} et ${maxA} arrêts
 - Tournée B : entre ${minB} et ${maxB} arrêts
-- Les livreurs doivent avoir des volumes comparables. Ne vide pas une tournée au profit de l'autre.
+- Les deux livreurs doivent avoir des volumes comparables. Ne vide pas une tournée au profit de l'autre.
 
 NON-CHEVAUCHEMENT : chaque village figure dans exactement UNE tournée.
-
-STABILITÉ : ne déplace un village que si le gain géographique est réel et > 5 km. Les petits écarts ne justifient pas de changement.
+STABILITÉ : ne déplace un village que si le gain géographique ou de corridor est réel et justifié.
 
 ═══ FORMAT DE RÉPONSE ═══
 
 Renvoie UNIQUEMENT ce JSON valide :
 {
-  "raisonnement": "2-3 phrases expliquant les corridors identifiés, les transferts effectués et l'équilibre obtenu (ex: X arrêts chacune)",
+  "raisonnement": "2-3 phrases : corridors identifiés pour chaque tournée, transferts effectués, équilibre obtenu (ex: X arrêts chacune)",
   "tourA": ["NomCommune1", "NomCommune2", ...],
   "tourB": ["NomCommune3", "NomCommune4", ...]
 }

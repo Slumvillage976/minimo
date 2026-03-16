@@ -135,7 +135,7 @@ export const GenerateRouteBody = zod.object({
     .min(generateRouteBodyVillageCountMin)
     .max(generateRouteBodyVillageCountMax)
     .describe("Number of villages in the tour"),
-  mode: zod.enum(["logical", "random"]).describe("Route generation mode"),
+  mode: zod.enum(["logical", "random", "corridor"]).describe("Route generation mode"),
 });
 
 export const GenerateRouteResponse = zod.object({

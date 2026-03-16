@@ -781,29 +781,47 @@ export default function RouteGenerator() {
                 {/* Algorithme Toggle */}
                 <div className="space-y-2">
                   <label className="text-sm font-semibold text-foreground/80 ml-1">Algorithme de tracé</label>
-                  <div className="flex bg-secondary/50 p-1.5 rounded-xl border border-border/50">
-                    <button
-                      onClick={() => setMode('logical')}
-                      className={cn(
-                        "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                        mode === 'logical'
-                          ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Logique (Proximité)
-                    </button>
-                    <button
-                      onClick={() => setMode('random')}
-                      className={cn(
-                        "flex-1 py-2.5 px-4 rounded-lg text-sm font-semibold transition-all duration-200",
-                        mode === 'random'
-                          ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
-                          : "text-muted-foreground hover:text-foreground"
-                      )}
-                    >
-                      Aléatoire
-                    </button>
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex bg-secondary/50 p-1.5 rounded-xl border border-border/50">
+                      <button
+                        onClick={() => setMode('logical')}
+                        className={cn(
+                          "flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-all duration-200",
+                          mode === 'logical'
+                            ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        Proximité
+                      </button>
+                      <button
+                        onClick={() => setMode('random')}
+                        className={cn(
+                          "flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-all duration-200",
+                          mode === 'random'
+                            ? "bg-white text-primary shadow-sm ring-1 ring-black/5"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        Aléatoire
+                      </button>
+                      <button
+                        onClick={() => setMode('corridor')}
+                        className={cn(
+                          "flex-1 py-2 px-3 rounded-lg text-xs font-semibold transition-all duration-200",
+                          mode === 'corridor'
+                            ? "bg-emerald-600 text-white shadow-sm"
+                            : "text-muted-foreground hover:text-emerald-700"
+                        )}
+                      >
+                        Corridor
+                      </button>
+                    </div>
+                    {mode === 'corridor' && (
+                      <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                        Détecte le hub central de la zone, regroupe les communes en corridors géographiques et construit la tournée en balayant les axes logistiques.
+                      </p>
+                    )}
                   </div>
                 </div>
 
