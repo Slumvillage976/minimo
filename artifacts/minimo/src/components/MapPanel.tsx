@@ -250,6 +250,37 @@ function haversineKm(aLat: number, aLng: number, bLat: number, bLng: number): nu
   return Math.round(R * 2 * Math.asin(Math.sqrt(a)) * 10) / 10;
 }
 
+// ── Curved arc for return-to-depot ──────────────────────────────────────────
+function curvedArcPoints(
+  from: [number, number],
+  to: [number, number],
+  steps = 24,
+  curvature = 0.3,
+): [number, number][] {
+  const [lat1, lng1] = from;
+  const [lat2, lng2] = to;
+  // Midpoint
+  const midLat = (lat1 + lat2) / 2;
+  const midLng = (lng1 + lng2) / 2;
+  // Perpendicular offset (rotate direction 90°, scale by curvature)
+  const dLat = lat2 - lat1;
+  const dLng = lng2 - lng1;
+  const dist = Math.sqrt(dLat ** 2 + dLng ** 2);
+  const offset = dist * curvature;
+  // Control point: perpendicular from midpoint
+  const ctrlLat = midLat - (dLng / dist) * offset;
+  const ctrlLng = midLng + (dLat / dist) * offset;
+  // Quadratic Bézier
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const lat = (1 - t) ** 2 * lat1 + 2 * (1 - t) * t * ctrlLat + t ** 2 * lat2;
+    const lng = (1 - t) ** 2 * lng1 + 2 * (1 - t) * t * ctrlLng + t ** 2 * lng2;
+    pts.push([lat, lng]);
+  }
+  return pts;
+}
+
 const MODE_LABELS: Record<string, { label: string; color: string }> = {
   auto:       { label: 'Automatique', color: '#16a34a' },
   manual:     { label: 'Manuel',      color: '#059669' },
@@ -868,8 +899,8 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
         dragging={true}
       >
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+          url="https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
           maxZoom={19}
         />
 
@@ -946,11 +977,19 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
             Math.abs(endPoint.lat - firstStop.lat) < EPS &&
             Math.abs(endPoint.lng - firstStop.lng) < EPS;
 
+          // Curved arc — visually distinct from the straight route segments
+          const arcPts = curvedArcPoints(
+            [lastStop.lat, lastStop.lng],
+            endLatLng,
+            28,
+            0.28,
+          );
+
           return (
             <>
               <Polyline
-                positions={[[lastStop.lat, lastStop.lng], endLatLng]}
-                pathOptions={{ color: returnColor, weight: 2, opacity: 0.7, dashArray: '6 8', lineCap: 'round' }}
+                positions={arcPts}
+                pathOptions={{ color: returnColor, weight: 2, opacity: 0.55, dashArray: '3 9', lineCap: 'round', lineJoin: 'round' }}
               />
               {/* Only show endpoint marker when it's NOT the same location as the start */}
               {!isLoop && (
