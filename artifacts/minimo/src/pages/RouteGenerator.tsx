@@ -1434,13 +1434,13 @@ export default function RouteGenerator() {
           villages={
             rebalanceMapData
               ? rebalanceMapData.stopsA.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order }))
-              : routeInputMode === 'auto' && !mapSavedTour ? routeData?.villages
+              : (sidebarTab === 'generate' && routeInputMode === 'auto' && !mapSavedTour) ? routeData?.villages
               : undefined
           }
           correctedStops={
             rebalanceMapData
               ? rebalanceMapData.stopsB.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order, status: 'matched' as const, originalInput: s.name }))
-              : mapSavedTour
+              : (sidebarTab === 'saved' && mapSavedTour)
               ? mapSavedTour.stops.map(s => ({ name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: s.order, status: 'matched' as const, originalInput: s.name }))
               : sidebarTab === 'correct' ? correctedResult?.stops
               : (sidebarTab === 'generate' && routeInputMode === 'manual') ? manualRouteResult?.stops
@@ -1450,13 +1450,13 @@ export default function RouteGenerator() {
           tourInfo={
             rebalanceMapData
               ? { name: rebalanceMapData.tourA.name, totalDistance: calcRebalanceDist(rebalanceMapData.stopsA), mode: rebalanceMapData.tourA.mode } as TourInfo
-              : mapSavedTour
+              : (sidebarTab === 'saved' && mapSavedTour)
               ? { name: mapSavedTour.name, totalDistance: mapSavedTour.totalDistance, mode: mapSavedTour.mode } as TourInfo
               : sidebarTab === 'correct' && correctedResult
               ? { name: 'Tournée corrigée IA', totalDistance: correctedResult.totalDistance, mode: 'corrected' } as TourInfo
               : sidebarTab === 'generate' && routeInputMode === 'manual' && manualRouteResult
               ? { name: 'Tournée manuelle', totalDistance: manualRouteResult.totalDistance, mode: 'manual' } as TourInfo
-              : routeInputMode === 'auto' && routeData
+              : sidebarTab === 'generate' && routeInputMode === 'auto' && routeData
               ? { name: 'Tournée générée', totalDistance: Math.round(routeData.totalDistance), mode: 'generated' } as TourInfo
               : undefined
           }
@@ -1466,9 +1466,10 @@ export default function RouteGenerator() {
               : undefined
           }
           endPoint={
-            !rebalanceMapData && !mapSavedTour
-              ? effectiveEndPoint
-              : mapSavedTour?.endPoint ?? null
+            rebalanceMapData ? null
+            : (sidebarTab === 'saved' && mapSavedTour) ? (mapSavedTour.endPoint ?? null)
+            : sidebarTab === 'generate' || sidebarTab === 'correct' ? effectiveEndPoint
+            : null
           }
         />
       </main>
