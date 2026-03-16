@@ -367,7 +367,7 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
     setEditFetching(true);
     const t = setTimeout(async () => {
       try {
-        const res = await fetch(`${BASE}/api/communes/search?q=${encodeURIComponent(editQuery)}&limit=6`);
+        const res = await fetch(`${BASE}/api/search-communes?q=${encodeURIComponent(editQuery)}&limit=6`);
         const data = await res.json();
         setEditResults(data.communes ?? []);
         setEditSearchOpen(true);

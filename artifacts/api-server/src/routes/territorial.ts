@@ -90,7 +90,7 @@ router.get("/search-communes", async (req, res): Promise<void> => {
       )
     )
     .orderBy(communesTable.nom)
-    .limit(20);
+    .limit(Math.min(Number(req.query.limit) || 20, 50));
 
   res.json({ communes: rows });
 });
