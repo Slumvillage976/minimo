@@ -4,7 +4,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { VillageStop, CorrectedStop } from '@workspace/api-client-react/src/generated/api.schemas';
 import { useSearchCommunes } from '@workspace/api-client-react';
-import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft, Package } from 'lucide-react';
+import { Maximize2, ZoomIn, ZoomOut, Search, X, Loader2, MapPin, ArrowLeft, Package, ChevronDown, ChevronUp, Map as MapIconLucide } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const BASE = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
@@ -256,6 +256,150 @@ const MODE_LABELS: Record<string, { label: string; color: string }> = {
   corrected:  { label: 'Corrigée IA', color: '#7c3aed' },
   generated:  { label: 'Générée',     color: '#16a34a' },
 };
+
+// ── Map Legend Overlay ───────────────────────────────────────────────────────
+interface LegendProps {
+  villages?: VillageStop[];
+  correctedStops?: CorrectedStop[];
+  correctedTourInfo?: TourInfo;
+  tourInfo?: TourInfo;
+  endPoint?: TourEndPoint | null;
+}
+
+function MapLegendOverlay({ villages, correctedStops, correctedTourInfo, tourInfo, endPoint }: LegendProps) {
+  const [open, setOpen] = useState(false);
+  const hasData = (villages && villages.length > 0) || (correctedStops && correctedStops.length > 0);
+  if (!hasData) return null;
+
+  // Determine primary color based on the active mode
+  const primaryColor = villages?.length
+    ? (tourInfo?.mode ? (MODE_LABELS[tourInfo.mode]?.color ?? '#16a34a') : '#16a34a')
+    : correctedTourInfo
+    ? '#059669'
+    : '#7c3aed';
+
+  // Rebalance mode = two tours shown side by side (villages + correctedStops)
+  const isRebalance = !!(villages?.length && correctedStops?.length && correctedTourInfo);
+
+  // Line color matches the primary tour
+  const lineColor = villages?.length ? '#16a34a' : correctedTourInfo ? '#059669' : '#7c3aed';
+
+  // Marker badge helper
+  const Badge = ({ label, bg, text = '#fff', size = 22 }: { label: string; bg: string; text?: string; size?: number }) => (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+      width: size, height: size, borderRadius: '50%',
+      background: bg, color: text, fontWeight: 700, fontSize: size > 20 ? 11 : 9,
+      border: '2px solid rgba(255,255,255,0.9)',
+      boxShadow: '0 1px 4px rgba(0,0,0,0.22)',
+      flexShrink: 0,
+    }}>{label}</span>
+  );
+
+  // Dashed line helper
+  const DashLine = ({ color }: { color: string }) => (
+    <span style={{
+      display: 'inline-block', width: 28, height: 3, borderRadius: 2,
+      background: `repeating-linear-gradient(90deg, ${color} 0px, ${color} 5px, transparent 5px, transparent 9px)`,
+      flexShrink: 0,
+    }} />
+  );
+
+  const Row = ({ icon, label }: { icon: React.ReactNode; label: string }) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }}>
+      <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, flexShrink: 0 }}>{icon}</span>
+      <span style={{ fontSize: 11, color: '#374151', fontWeight: 500, lineHeight: 1.3 }}>{label}</span>
+    </div>
+  );
+
+  return (
+    <div style={{
+      position: 'absolute', bottom: 36, right: 8, zIndex: 800,
+      display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4,
+    }}>
+      {/* Expanded panel */}
+      {open && (
+        <div style={{
+          background: 'rgba(255,255,255,0.97)', borderRadius: 12,
+          boxShadow: '0 4px 20px rgba(0,0,0,0.15)', border: '1px solid rgba(0,0,0,0.07)',
+          padding: '10px 12px', minWidth: 170, backdropFilter: 'blur(8px)',
+        }}>
+          <p style={{ fontSize: 10, fontWeight: 700, color: '#6b7280', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6, marginTop: 0 }}>
+            Légende
+          </p>
+
+          {/* Tour A — villages or single corrected tour */}
+          {(villages?.length || (!correctedTourInfo && correctedStops?.length)) && (
+            <>
+              <Row icon={<Badge label="⚑" bg={primaryColor} />} label="Départ" />
+              <Row icon={<Badge label="3" bg={primaryColor} />} label="Arrêt" />
+              <Row icon={<Badge label="★" bg={primaryColor} />} label="Arrivée" />
+              <Row icon={<DashLine color={lineColor} />} label="Itinéraire" />
+            </>
+          )}
+
+          {/* Corrected / IA tour (when not rebalance) */}
+          {correctedStops?.length && !correctedTourInfo && (
+            <>
+              <Row icon={<Badge label="⚑" bg="#7c3aed" />} label="Départ IA" />
+              <Row icon={<Badge label="3" bg="#7c3aed" />} label="Arrêt corrigé" />
+              <Row icon={<Badge label="★" bg="#7c3aed" />} label="Arrivée IA" />
+              <Row icon={<DashLine color="#7c3aed" />} label="Itinéraire IA" />
+            </>
+          )}
+
+          {/* Rebalance mode — second tour */}
+          {isRebalance && correctedStops?.length && (
+            <>
+              <div style={{ height: 1, background: '#e5e7eb', margin: '5px 0' }} />
+              <Row icon={<Badge label="⚑" bg="#059669" />} label="Tournée B — départ" />
+              <Row icon={<Badge label="3" bg="#059669" />} label="Tournée B — arrêt" />
+              <Row icon={<Badge label="★" bg="#059669" />} label="Tournée B — arrivée" />
+              <Row icon={<DashLine color="#059669" />} label="Tournée B" />
+            </>
+          )}
+
+          {/* End point */}
+          {endPoint && (
+            <>
+              <div style={{ height: 1, background: '#e5e7eb', margin: '5px 0' }} />
+              {endPoint.type === 'depot' ? (
+                <>
+                  <Row icon={<Badge label="⌂" bg="#f59e0b" />} label="Dépôt livreur" />
+                  <Row icon={<DashLine color="#f59e0b" />} label="Retour au dépôt" />
+                </>
+              ) : (
+                <>
+                  <Row icon={<Badge label="⚑" bg="#0ea5e9" />} label="Fin de tournée" />
+                  <Row icon={<DashLine color="#0ea5e9" />} label="Trajet retour" />
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Toggle button */}
+      <button
+        onClick={() => setOpen(o => !o)}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 5,
+          background: 'rgba(255,255,255,0.97)', border: '1px solid rgba(0,0,0,0.10)',
+          borderRadius: 20, padding: '5px 10px',
+          boxShadow: '0 2px 8px rgba(0,0,0,0.12)',
+          cursor: 'pointer', fontSize: 11, fontWeight: 700, color: '#374151',
+          backdropFilter: 'blur(6px)',
+        }}
+      >
+        <MapIconLucide size={12} color="#6b7280" />
+        Légende
+        {open
+          ? <ChevronDown size={11} color="#6b7280" />
+          : <ChevronUp size={11} color="#6b7280" />}
+      </button>
+    </div>
+  );
+}
 
 // ── Auto-fit bounds ──────────────────────────────────────────────────────────
 
@@ -858,6 +1002,15 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
           />
         );
       })()}
+
+      {/* Map Legend */}
+      <MapLegendOverlay
+        villages={villages}
+        correctedStops={correctedStops}
+        correctedTourInfo={correctedTourInfo}
+        tourInfo={tourInfo}
+        endPoint={endPoint}
+      />
 
       {/* Hint bar — visible when no stop selected */}
       {(villages?.length || correctedStops?.length) && !selectedVillage && !selectedCorrected ? (
