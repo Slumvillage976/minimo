@@ -61,7 +61,9 @@ router.put("/tours/:id", async (req, res): Promise<void> => {
     .set(
       Array.isArray(stops)
         ? { name: name.trim(), stops, totalDistance: totalDistance ?? 0, stopCount: stopCount ?? stops.length, depot: depot ?? null, endPoint: endPoint ?? null, updatedAt: sql`NOW()` }
-        : { name: name.trim(), updatedAt: sql`NOW()` }
+        : endPoint !== undefined
+          ? { name: name.trim(), endPoint: endPoint ?? null, updatedAt: sql`NOW()` }
+          : { name: name.trim(), updatedAt: sql`NOW()` }
     )
     .where(eq(savedToursTable.id, id))
     .returning();

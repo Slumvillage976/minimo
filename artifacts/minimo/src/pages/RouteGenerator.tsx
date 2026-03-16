@@ -884,6 +884,9 @@ export default function RouteGenerator() {
                 setRebalanceMapData(null);
                 setMapSavedTour(tour);
               }}
+              onEndPointChanged={(updated) => {
+                setMapSavedTour(prev => prev?.id === updated.id ? updated : prev);
+              }}
               onRebalanceMap={(stopsA, tourA, stopsB, tourB) => {
                 setMapSavedTour(null);
                 setRebalanceMapData({ stopsA, tourA, stopsB, tourB });

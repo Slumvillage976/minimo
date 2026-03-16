@@ -74,6 +74,7 @@ export interface SavedTour {
 
 interface SavedToursPanelProps {
   onViewOnMap: (tour: SavedTour) => void;
+  onEndPointChanged?: (tour: SavedTour) => void;
   onRebalanceMap?: (stopsA: SavedStop[], tourA: SavedTour, stopsB: SavedStop[], tourB: SavedTour) => void;
 }
 
@@ -171,7 +172,7 @@ function DraggableEditStop({ stop, idx, total, onRemove }: DraggableEditStopProp
   );
 }
 
-export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanelProps) {
+export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap }: SavedToursPanelProps) {
   const [tours, setTours] = useState<SavedTour[]>([]);
   const [loading, setLoading] = useState(true);
   const [sort, setSort] = useState<SortKey>('date_desc');
@@ -202,6 +203,13 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
   const [editResults, setEditResults] = useState<Array<{nom:string;codePostal:string;departement:string;lat:number;lng:number}>>([]);
   const [editFetching, setEditFetching] = useState(false);
   const [editSearchOpen, setEditSearchOpen] = useState(false);
+
+  // ── Endpoint editor ─────────────────────────────────────────────────────
+  const [endpointEditId, setEndpointEditId] = useState<number | null>(null);
+  const [endpointQuery, setEndpointQuery] = useState('');
+  const [endpointResults, setEndpointResults] = useState<Array<{nom:string;codePostal:string;departement:string;lat:number;lng:number}>>([]);
+  const [endpointFetching, setEndpointFetching] = useState(false);
+  const [endpointSavingId, setEndpointSavingId] = useState<number | null>(null);
 
   // ── Optimize single tour ────────────────────────────────────────────────
   const [optimizingId, setOptimizingId] = useState<number | null>(null);
@@ -361,6 +369,48 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
     }
   };
 
+  // Save a new endpoint for a tour
+  const handleSaveEndpoint = async (tour: SavedTour, commune: { nom: string; codePostal: string; lat: number; lng: number }) => {
+    const newEndPoint: TourEndPoint = { type: 'other', name: commune.nom, postalCode: commune.codePostal, lat: commune.lat, lng: commune.lng };
+    setEndpointSavingId(tour.id);
+    try {
+      const res = await fetch(`${BASE}/api/tours/${tour.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tour.name, endPoint: newEndPoint }),
+      });
+      if (res.ok) {
+        const updated: SavedTour = await res.json();
+        setTours(prev => prev.map(t => t.id === tour.id ? updated : t));
+        onEndPointChanged?.(updated);
+      }
+    } finally {
+      setEndpointSavingId(null);
+      setEndpointEditId(null);
+      setEndpointQuery('');
+      setEndpointResults([]);
+    }
+  };
+
+  // Remove endpoint from a tour
+  const handleRemoveEndpoint = async (tour: SavedTour) => {
+    setEndpointSavingId(tour.id);
+    try {
+      const res = await fetch(`${BASE}/api/tours/${tour.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tour.name, endPoint: null }),
+      });
+      if (res.ok) {
+        const updated: SavedTour = await res.json();
+        setTours(prev => prev.map(t => t.id === tour.id ? updated : t));
+        onEndPointChanged?.(updated);
+      }
+    } finally {
+      setEndpointSavingId(null);
+    }
+  };
+
   // Debounced commune search for edit panel
   useEffect(() => {
     if (editQuery.length < 2) { setEditResults([]); setEditSearchOpen(false); return; }
@@ -377,6 +427,22 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
     }, 280);
     return () => clearTimeout(t);
   }, [editQuery]);
+
+  // Debounced commune search for endpoint editor
+  useEffect(() => {
+    if (endpointQuery.length < 2) { setEndpointResults([]); return; }
+    setEndpointFetching(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await fetch(`${BASE}/api/search-communes?q=${encodeURIComponent(endpointQuery)}&limit=6`);
+        const data = await res.json();
+        setEndpointResults(data.communes ?? []);
+      } finally {
+        setEndpointFetching(false);
+      }
+    }, 280);
+    return () => clearTimeout(t);
+  }, [endpointQuery]);
 
   const toggleCompare = (id: number) => {
     setCompareIds(prev => {
@@ -745,6 +811,24 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      onClick={() => {
+                        if (endpointEditId === tour.id) {
+                          setEndpointEditId(null); setEndpointQuery(''); setEndpointResults([]);
+                        } else {
+                          setEndpointEditId(tour.id); setEndpointQuery(''); setEndpointResults([]);
+                        }
+                      }}
+                      title="Fin de tournée"
+                      className={cn(
+                        "w-7 h-7 flex items-center justify-center rounded-lg transition-colors",
+                        endpointEditId === tour.id
+                          ? "text-sky-600 bg-sky-50 hover:bg-sky-100"
+                          : "text-muted-foreground hover:text-sky-600 hover:bg-sky-50"
+                      )}
+                    >
+                      <CornerDownRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
                       onClick={() => handleDelete(tour.id)}
                       title="Supprimer"
                       className="w-7 h-7 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
@@ -753,6 +837,85 @@ export function SavedToursPanel({ onViewOnMap, onRebalanceMap }: SavedToursPanel
                     </button>
                   </div>
                 </div>
+
+                {/* ── Endpoint editor panel ── */}
+                <AnimatePresence>
+                  {endpointEditId === tour.id && (
+                    <motion.div
+                      key={`ep-${tour.id}`}
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pt-2.5 border-t border-sky-200">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs font-bold text-sky-700 flex items-center gap-1.5">
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                            Fin de tournée
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            {tour.endPoint && tour.endPoint.type === 'other' && (
+                              <button
+                                onClick={() => handleRemoveEndpoint(tour)}
+                                disabled={endpointSavingId === tour.id}
+                                title="Retirer le point de retour"
+                                className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-sky-100 text-sky-700 border border-sky-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors"
+                              >
+                                {endpointSavingId === tour.id
+                                  ? <Loader2 className="w-3 h-3 animate-spin" />
+                                  : <><X className="w-3 h-3" /> {tour.endPoint.name}</>}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => { setEndpointEditId(null); setEndpointQuery(''); setEndpointResults([]); }}
+                              className="w-6 h-6 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Search box */}
+                        <div className="relative">
+                          <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg border border-sky-200 bg-sky-50/50 focus-within:border-sky-400 focus-within:ring-1 focus-within:ring-sky-200 transition-all">
+                            {endpointFetching
+                              ? <Loader2 className="w-3.5 h-3.5 text-sky-400 animate-spin shrink-0" />
+                              : <Search className="w-3.5 h-3.5 text-sky-400 shrink-0" />}
+                            <input
+                              autoFocus
+                              className="flex-1 text-xs bg-transparent outline-none placeholder:text-muted-foreground/60"
+                              placeholder="Rechercher une commune…"
+                              value={endpointQuery}
+                              onChange={e => setEndpointQuery(e.target.value)}
+                            />
+                          </div>
+
+                          {/* Results */}
+                          {endpointResults.length > 0 && (
+                            <div className="mt-1 rounded-lg border border-sky-200 bg-white shadow-sm overflow-hidden">
+                              {endpointResults.map(c => (
+                                <button
+                                  key={`${c.codePostal}-${c.nom}`}
+                                  onClick={() => handleSaveEndpoint(tour, c)}
+                                  disabled={endpointSavingId === tour.id}
+                                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-xs hover:bg-sky-50 transition-colors border-b border-sky-50 last:border-0"
+                                >
+                                  <span className="font-medium text-foreground">{c.nom}</span>
+                                  <span className="text-muted-foreground ml-2 shrink-0">{c.codePostal} · {c.departement}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {endpointQuery.length >= 2 && !endpointFetching && endpointResults.length === 0 && (
+                            <p className="text-[10px] text-muted-foreground mt-1.5 px-1">Aucun résultat</p>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* ── Edit stops panel ── */}
                 <AnimatePresence>
