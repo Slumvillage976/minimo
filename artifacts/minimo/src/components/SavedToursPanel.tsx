@@ -20,6 +20,7 @@ import {
   Sparkles,
   Save,
   ChevronRight,
+  ChevronDown,
   RotateCcw,
   Info,
   ListOrdered,
@@ -177,7 +178,8 @@ function DraggableEditStop({ stop, idx, total, onRemove }: DraggableEditStopProp
       {/* Remove */}
       <button
         onClick={onRemove}
-        className="w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors opacity-0 group-hover:opacity-100"
+        className="w-5 h-5 flex items-center justify-center rounded text-rose-300 hover:text-white hover:bg-rose-500 transition-colors shrink-0"
+        title="Supprimer cet arrêt"
       >
         <X className="w-3 h-3" />
       </button>
@@ -205,6 +207,10 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
   const [savedTours, setSavedTours] = useState<boolean[]>([]);
   // Inline transfer menu: { tourIdx, stopIdx }
   const [transferMenu, setTransferMenu] = useState<{ tourIdx: number; stopIdx: number } | null>(null);
+
+  // ── Quick inline stop deletion (expand stop list on card) ───────────────
+  const [expandedStopsTourId, setExpandedStopsTourId] = useState<number | null>(null);
+  const [deletingStopId, setDeletingStopId] = useState<string | null>(null); // "tourId:stopIdx"
 
   // ── Edit stops ──────────────────────────────────────────────────────────
   const [editingTourId, setEditingTourId] = useState<number | null>(null);
@@ -356,6 +362,34 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
     setEditQuery('');
     setEditResults([]);
     setEditSearchOpen(false);
+  };
+
+  // ── Quick inline stop deletion ───────────────────────────────────────────
+  const handleQuickDeleteStop = async (tourId: number, stopIdx: number) => {
+    const tour = tours.find(t => t.id === tourId);
+    if (!tour) return;
+    const key = `${tourId}:${stopIdx}`;
+    setDeletingStopId(key);
+    const sorted = [...tour.stops].sort((a, b) => a.order - b.order);
+    const newStops = sorted.filter((_, i) => i !== stopIdx).map((s, i) => ({ ...s, order: i + 1 }));
+    const dist = calcDist(newStops);
+    try {
+      const res = await fetch(`${BASE}/api/tours/${tourId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: tour.name, stops: newStops, totalDistance: dist, stopCount: newStops.length }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setTours(prev => prev.map(t => t.id === tourId ? updated : t));
+        // If also in edit mode for same tour, sync editStops
+        if (editingTourId === tourId) {
+          setEditStops(newStops);
+        }
+      }
+    } finally {
+      setDeletingStopId(null);
+    }
   };
 
   const handleSaveEdit = async () => {
@@ -794,10 +828,21 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
                         <Route className="w-3.5 h-3.5 text-primary/60" />
                         <span className="font-bold text-foreground">{tour.totalDistance} km</span>
                       </div>
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                      <button
+                        onClick={() => setExpandedStopsTourId(prev => prev === tour.id ? null : tour.id)}
+                        className={cn(
+                          "flex items-center gap-1 text-xs text-muted-foreground rounded-md px-1 -mx-1 py-0.5 transition-colors",
+                          expandedStopsTourId === tour.id
+                            ? "text-rose-600 bg-rose-50"
+                            : "hover:text-rose-600 hover:bg-rose-50"
+                        )}
+                        title="Afficher / masquer les arrêts"
+                      >
                         <MapPin className="w-3.5 h-3.5 text-primary/60" />
-                        <span className="font-bold text-foreground">{tour.stopCount}</span> étapes
-                      </div>
+                        <span className="font-bold text-foreground">{tour.stopCount}</span>
+                        <span>étapes</span>
+                        <ChevronDown className={cn("w-3 h-3 transition-transform", expandedStopsTourId === tour.id && "rotate-180")} />
+                      </button>
                     </div>
                   </div>
 
@@ -866,6 +911,66 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
                     </button>
                   </div>
                 </div>
+
+                {/* ── Quick inline stop list (delete mode) ── */}
+                <AnimatePresence>
+                  {expandedStopsTourId === tour.id && (
+                    <motion.div
+                      key={`stops-${tour.id}`}
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.22 }}
+                      className="overflow-hidden"
+                    >
+                      <div className="mt-2.5 pt-2.5 border-t border-rose-200">
+                        <div className="flex items-center justify-between mb-1.5">
+                          <span className="text-[10px] font-bold text-rose-700 flex items-center gap-1">
+                            <Trash2 className="w-3 h-3" />
+                            Supprimer des arrêts
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">Cliquez × pour retirer un village</span>
+                        </div>
+                        <div className="flex flex-col gap-0.5 max-h-56 overflow-y-auto">
+                          {[...tour.stops].sort((a, b) => a.order - b.order).map((stop, idx) => {
+                            const key = `${tour.id}:${idx}`;
+                            const isDeleting = deletingStopId === key;
+                            return (
+                              <div
+                                key={`${stop.postalCode}-${stop.name}-${idx}`}
+                                className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-rose-50/40 border border-rose-100 hover:bg-rose-50 hover:border-rose-200 transition-colors group"
+                              >
+                                <div className={cn(
+                                  "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
+                                  idx === 0 ? "bg-primary text-white" : idx === tour.stops.length - 1 ? "bg-sky-500 text-white" : "bg-white border border-gray-200 text-gray-600"
+                                )}>
+                                  {idx === 0 ? '⚑' : idx === tour.stops.length - 1 ? '★' : idx + 1}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <span className="text-xs font-medium text-foreground truncate block">{stop.name}</span>
+                                  <span className="text-[9px] text-muted-foreground">{stop.postalCode}</span>
+                                </div>
+                                <button
+                                  onClick={() => handleQuickDeleteStop(tour.id, idx)}
+                                  disabled={!!deletingStopId}
+                                  title="Supprimer cet arrêt"
+                                  className="w-6 h-6 flex items-center justify-center rounded-md text-rose-400 hover:text-white hover:bg-rose-500 border border-transparent hover:border-rose-500 transition-colors disabled:opacity-40 shrink-0"
+                                >
+                                  {isDeleting
+                                    ? <Loader2 className="w-3 h-3 animate-spin" />
+                                    : <X className="w-3 h-3" />}
+                                </button>
+                              </div>
+                            );
+                          })}
+                          {tour.stops.length === 0 && (
+                            <p className="text-xs text-muted-foreground/60 text-center py-3">Aucun arrêt dans cette tournée</p>
+                          )}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* ── Endpoint editor panel ── */}
                 <AnimatePresence>
