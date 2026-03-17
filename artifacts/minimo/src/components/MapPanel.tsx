@@ -9,6 +9,11 @@ import { cn } from '@/lib/utils';
 
 const BASE = (import.meta.env.BASE_URL ?? '/').replace(/\/$/, '');
 
+/** Guard: returns true only if lat & lng are finite numbers (no NaN/null/undefined). */
+const validCoord = (lat: unknown, lng: unknown): boolean =>
+  typeof lat === 'number' && isFinite(lat) &&
+  typeof lng === 'number' && isFinite(lng);
+
 // ── Relay point types ─────────────────────────────────────────────────────────
 interface RelayPointData {
   id: string;
