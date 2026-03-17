@@ -3,6 +3,7 @@ import { anthropic } from "@workspace/integrations-anthropic-ai";
 
 const router = Router();
 
+// ── Types ─────────────────────────────────────────────────────────────────────
 interface Stop {
   name: string;
   postalCode: string;
@@ -11,6 +12,16 @@ interface Stop {
   order: number;
 }
 
+interface Depot { name: string; lat: number; lng: number; }
+
+interface TourInput {
+  id: number;
+  name: string;
+  stops: Stop[];
+  depot?: Depot | null;
+}
+
+// ── Geometry helpers ──────────────────────────────────────────────────────────
 function haversine(aLat: number, aLng: number, bLat: number, bLng: number): number {
   const R = 6371;
   const dLat = ((bLat - aLat) * Math.PI) / 180;
@@ -31,7 +42,15 @@ function totalDistance(stops: Stop[]): number {
   return Math.round(d * 10) / 10;
 }
 
-// Nearest-neighbor TSP starting from a fixed departure (first stop)
+function centroid(stops: Stop[]): { lat: number; lng: number } | null {
+  if (stops.length === 0) return null;
+  return {
+    lat: stops.reduce((s, x) => s + x.lat, 0) / stops.length,
+    lng: stops.reduce((s, x) => s + x.lng, 0) / stops.length,
+  };
+}
+
+// ── Nearest-neighbor TSP ──────────────────────────────────────────────────────
 function nearestNeighbor(stops: Stop[]): Stop[] {
   if (stops.length <= 1) return stops;
   const remaining = stops.slice(1);
@@ -50,7 +69,7 @@ function nearestNeighbor(stops: Stop[]): Stop[] {
   return result;
 }
 
-// ── 2-opt improvement pass ─────────────────────────────────────────────────
+// ── 2-opt improvement ─────────────────────────────────────────────────────────
 function twoOpt(stops: Stop[]): Stop[] {
   if (stops.length < 4) return stops;
   let best = [...stops];
@@ -66,7 +85,6 @@ function twoOpt(stops: Stop[]): Stop[] {
           haversine(best[i - 1].lat, best[i - 1].lng, best[j].lat, best[j].lng) +
           haversine(best[i].lat, best[i].lng, (best[j + 1] ?? best[0]).lat, (best[j + 1] ?? best[0]).lng);
         if (after < before - 0.01) {
-          // Reverse the segment [i..j]
           const reversed = best.slice(i, j + 1).reverse();
           best = [...best.slice(0, i), ...reversed, ...best.slice(j + 1)];
           improved = true;
@@ -77,7 +95,7 @@ function twoOpt(stops: Stop[]): Stop[] {
   return best;
 }
 
-// ── POST /api/tours/optimize ─────────────────────────────────────────────────
+// ── POST /api/tours/optimize ──────────────────────────────────────────────────
 router.post("/tours/optimize", async (req, res) => {
   const { stops, name } = req.body as { stops: Stop[]; name: string };
   if (!Array.isArray(stops) || stops.length < 2) {
@@ -86,15 +104,9 @@ router.post("/tours/optimize", async (req, res) => {
   }
 
   const origDist = totalDistance(stops);
-
-  // Step 1: nearest-neighbor from original departure
   const nnRoute = nearestNeighbor(stops);
-
-  // Step 2: 2-opt improvement (keeps departure fixed, optimises the rest)
   const departure = nnRoute[0];
   const optimisable = twoOpt(nnRoute);
-
-  // Ensure departure stays first
   const depIdx = optimisable.findIndex(s => s.name === departure.name);
   const finalRoute = depIdx > 0
     ? [...optimisable.slice(depIdx), ...optimisable.slice(0, depIdx)]
@@ -104,7 +116,6 @@ router.post("/tours/optimize", async (req, res) => {
   const improvement = Math.round((origDist - newDist) * 10) / 10;
   const ordered = finalRoute.map((s, i) => ({ ...s, order: i + 1 }));
 
-  // Step 3: Claude provides a short explanation (non-blocking; fallback gracefully)
   let raisonnement = "";
   try {
     const stopList = ordered.map((s, i) => `${i + 1}. ${s.name}`).join(", ");
@@ -127,48 +138,383 @@ Donne UNE phrase courte (max 20 mots) expliquant l'optimisation géographique ob
   res.json({ stops: ordered, totalDistance: newDist, origDistance: origDist, improvement, raisonnement });
 });
 
-// ── Centroid of a list of stops ───────────────────────────────────────────────
-function centroid(stops: Stop[]): { lat: number; lng: number } | null {
-  if (stops.length === 0) return null;
-  return {
-    lat: stops.reduce((s, x) => s + x.lat, 0) / stops.length,
-    lng: stops.reduce((s, x) => s + x.lng, 0) / stops.length,
-  };
+// ═══════════════════════════════════════════════════════════════════════════════
+// MULTI-TOUR REBALANCING (up to 10 tournées)
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const CORRIDOR_LOCK_THRESHOLD = 1.5;
+const MAX_TOURS = 10;
+
+export interface MultiCorridorTag {
+  name: string;
+  distributable: boolean;
+  loyaltyRatio: number;    // dist_to_nearest_other / dist_to_own (>1 = anchored in own tour)
+  isHub: boolean;
+  ownTourIdx: number;
+  nearestOtherIdx: number; // index of the closest OTHER tour centroid
 }
 
-// ── Loi d'appartenance corridor ───────────────────────────────────────────────
-//
-// Pour chaque arrêt, on calcule son score de fidélité à son propre corridor
-// ("loyaltyRatio" = distanceAutreCorr / distancePropCorr).
-//
-// Règles :
-//   loyaltyRatio > LOCK_THRESHOLD  → arrêt VERROUILLÉ  (ancré dans son corridor)
-//   loyaltyRatio ≤ LOCK_THRESHOLD  → arrêt DISTRIBUABLE (zone frontière, peut migrer)
-//   Hub de corridor (plus proche du centroïde de sa tournée) → toujours VERROUILLÉ
-//
-// LOCK_THRESHOLD = 1.5 : un village doit être 50 % plus proche de l'autre centroïde
-// que du sien pour pouvoir migrer. En deçà, il est considéré trop ancré.
-const CORRIDOR_LOCK_THRESHOLD = 1.5;
+// Compute corridor tags for N tours
+function computeMultiCorridorTags(tours: Stop[][]): Map<string, MultiCorridorTag> {
+  const tags = new Map<string, MultiCorridorTag>();
+  const norm = (s: string) => s.toLowerCase().trim();
 
+  const centroids = tours.map(centroid);
+
+  // Hub of each tour = stop closest to its own centroid
+  const hubs = tours.map((tour, ti) => {
+    const c = centroids[ti];
+    if (!c || tour.length === 0) return null;
+    return tour.reduce((best, s) => {
+      const d = haversine(s.lat, s.lng, c.lat, c.lng);
+      return d < best.dist ? { stop: s, dist: d } : best;
+    }, { stop: tour[0], dist: Infinity }).stop;
+  });
+
+  for (let ti = 0; ti < tours.length; ti++) {
+    const ownCent = centroids[ti];
+    const hub = hubs[ti];
+    if (!ownCent) continue;
+
+    for (const s of tours[ti]) {
+      const distOwn = haversine(s.lat, s.lng, ownCent.lat, ownCent.lng);
+
+      // Find nearest OTHER tour centroid
+      let nearestOtherDist = Infinity;
+      let nearestOtherIdx = -1;
+      for (let oi = 0; oi < tours.length; oi++) {
+        if (oi === ti) continue;
+        const oc = centroids[oi];
+        if (!oc) continue;
+        const d = haversine(s.lat, s.lng, oc.lat, oc.lng);
+        if (d < nearestOtherDist) { nearestOtherDist = d; nearestOtherIdx = oi; }
+      }
+
+      const loyaltyRatio = distOwn < 0.01 ? 999 : nearestOtherDist / distOwn;
+      const isHub = !!hub && norm(s.name) === norm(hub.name);
+      const distributable = !isHub && loyaltyRatio <= CORRIDOR_LOCK_THRESHOLD;
+
+      tags.set(norm(s.name), {
+        name: s.name,
+        distributable,
+        loyaltyRatio: Math.round(loyaltyRatio * 100) / 100,
+        isHub,
+        ownTourIdx: ti,
+        nearestOtherIdx,
+      });
+    }
+  }
+
+  return tags;
+}
+
+// ── Proportional balance enforcement for N tours ──────────────────────────────
+// Moves stops from over-full tours to under-full tours, one at a time,
+// always choosing the distributable stop nearest to the receiving tour's centroid.
+// Guarantees: after each move, no tour drops below hardMin.
+function enforceMultiBalance(
+  tourStops: Stop[][],
+  tags: Map<string, MultiCorridorTag>,
+  hardMin: number,
+  tolerance: number
+): Stop[][] {
+  const norm = (s: string) => s.toLowerCase().trim();
+  const n = tourStops.length;
+  const total = tourStops.reduce((s, t) => s + t.length, 0);
+  const target = total / n;
+
+  let maxIter = n * total; // generous upper bound
+  while (maxIter-- > 0) {
+    const sizes = tourStops.map(t => t.length);
+    const maxSize = Math.max(...sizes);
+    const minSize = Math.min(...sizes);
+
+    // Stop if within tolerance on all sides
+    if (maxSize - minSize <= tolerance) break;
+
+    const fromIdx = sizes.findIndex(s => s === maxSize);
+    const toIdx = sizes.findIndex(s => s === minSize);
+    if (fromIdx === toIdx) break;
+
+    // Receiving centroid
+    const recv = centroid(tourStops[toIdx]);
+    if (!recv) break;
+
+    // Candidates from the over-full tour (skip index 0 = departure)
+    const candidates = tourStops[fromIdx]
+      .map((s, i) => ({ s, i, tag: tags.get(norm(s.name)) }))
+      .filter(({ i, s: stop }) => i > 0 && stop.name.length > 0);
+
+    // Prefer distributable; fall back to all if none available
+    // Never move a hub
+    const distributable = candidates.filter(c => c.tag?.distributable);
+    const nonHub = candidates.filter(c => !c.tag?.isHub);
+    const pool = distributable.length > 0 ? distributable : nonHub.length > 0 ? nonHub : candidates;
+
+    if (pool.length === 0) break;
+
+    // Pick stop that is geographically closest to the receiving centroid
+    let bestIdx = pool[0].i;
+    let bestDist = Infinity;
+    for (const { i, s } of pool) {
+      const d = haversine(s.lat, s.lng, recv.lat, recv.lng);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+
+    // Safety: the donor must not drop below hardMin
+    if (tourStops[fromIdx].length - 1 < hardMin) break;
+
+    const [moved] = tourStops[fromIdx].splice(bestIdx, 1);
+    tourStops[toIdx].push(moved);
+  }
+
+  return tourStops;
+}
+
+// Reorder each tour: keep original departure first, then nearest-neighbor
+function reorderTour(stops: Stop[], originalFirstStop: Stop | undefined): Stop[] {
+  if (stops.length === 0) return [];
+  const norm = (s: string) => s.toLowerCase().trim();
+  const departure = originalFirstStop
+    ? (stops.find(s => norm(s.name) === norm(originalFirstStop.name)) ?? stops[0])
+    : stops[0];
+  const rest = stops.filter(s => norm(s.name) !== norm(departure.name));
+  return nearestNeighbor([departure, ...rest]).map((s, i) => ({ ...s, order: i + 1 }));
+}
+
+// ── POST /api/tours/rebalance-multi ──────────────────────────────────────────
+router.post("/tours/rebalance-multi", async (req, res) => {
+  const { tours } = req.body as { tours: TourInput[] };
+
+  if (!Array.isArray(tours) || tours.length < 2 || tours.length > MAX_TOURS) {
+    res.status(400).json({
+      error: "invalid_params",
+      message: `Entre 2 et ${MAX_TOURS} tournées requises.`,
+    });
+    return;
+  }
+
+  for (const t of tours) {
+    if (!Array.isArray(t.stops) || t.stops.length === 0) {
+      res.status(400).json({ error: "invalid_params", message: `Tournée "${t.name}" sans arrêts.` });
+      return;
+    }
+  }
+
+  const n = tours.length;
+  const total = tours.reduce((s, t) => s + t.stops.length, 0);
+  const target = total / n;
+  const tolerance = Math.max(2, Math.ceil(total * 0.15));
+  const minPerTour = Math.max(1, Math.floor(target - tolerance));
+  const maxPerTour = Math.ceil(target + tolerance);
+  const hardMin = Math.max(1, Math.floor(target * 0.4)); // absolute floor = 40% of target
+
+  const norm = (s: string) => s.toLowerCase().trim();
+
+  // ── Step 1: Compute multi-corridor tags ────────────────────────────────────
+  const corridorTags = computeMultiCorridorTags(tours.map(t => t.stops));
+
+  // Build a flat list of all stops with their tour origin
+  const allStops = tours.flatMap((t, ti) =>
+    t.stops.map((s, si) => ({ ...s, _tourIdx: ti, _posInTour: si }))
+  );
+
+  // ── Step 2: Build Claude prompt ────────────────────────────────────────────
+  const toursSection = tours.map((t, ti) => {
+    const stopLines = t.stops.map((s, si) => {
+      const tag = corridorTags.get(norm(s.name));
+      const status = tag
+        ? tag.isHub
+          ? `🔒HUB`
+          : tag.distributable
+            ? `✅DISTRIBUABLE(ratio=${tag.loyaltyRatio.toFixed(2)})`
+            : `🔒VERROUILLÉ(ratio=${tag.loyaltyRatio.toFixed(2)})`
+        : `✅DISTRIBUABLE`;
+      return `  ${si + 1}. ${s.name} (${s.postalCode}) [${status}]`;
+    }).join("\n");
+
+    return `TOURNÉE ${ti + 1} — "${t.name}" (id=${t.id}, actuellement ${t.stops.length} arrêts${t.depot ? `, dépôt: ${t.depot.name}` : ''}):
+${stopLines}`;
+  }).join("\n\n");
+
+  let aiTours: Array<{ id: number; stops: string[] }> | null = null;
+  let aiReasoning = "";
+
+  try {
+    const msg = await anthropic.messages.create({
+      model: "claude-haiku-4-5",
+      max_tokens: 8096,
+      messages: [
+        {
+          role: "user",
+          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre ${n} tournées selon une règle de SUBSTITUTION PROPORTIONNELLE STRICTE.
+
+═══ RÈGLE DE PROPORTIONNALITÉ (absolue, non négociable) ═══
+
+Total villages : ${total}
+Cible par tournée : ${target.toFixed(1)} villages
+Plage autorisée : ${minPerTour}–${maxPerTour} villages par tournée
+Plancher absolu : ${hardMin} villages minimum (aucune tournée ne peut tomber sous ce seuil)
+
+SUBSTITUTION PROPORTIONNELLE : si une tournée perd X villages, elle doit en recevoir au moins autant en échange.
+Aucune tournée ne peut être vidée progressivement au profit des autres.
+
+═══ LOI D'APPARTENANCE CORRIDOR ═══
+
+🔒 VERROUILLÉ — village profondément ancré dans son corridor. NE PAS déplacer sauf nécessité absolue.
+🔒 HUB — centre structurant de la tournée. JAMAIS déplacer.
+✅ DISTRIBUABLE — village en zone frontière. Peut migrer si les règles le justifient.
+
+Ratio d'appartenance = dist_corridor_voisin / dist_corridor_propre.
+Plus le ratio est élevé, plus le village est ancré dans sa tournée.
+
+═══ TOURNÉES ET ARRÊTS ═══
+
+${toursSection}
+
+═══ RÈGLES DE REDISTRIBUTION (par ordre de priorité) ═══
+
+0. PROPORTIONNALITÉ — chaque tournée reste entre ${minPerTour} et ${maxPerTour} arrêts.
+1. CORRIDORS — ne déplacer que les arrêts ✅DISTRIBUABLE sauf si l'équilibre l'exige absolument.
+2. COHÉRENCE ROUTIÈRE — un village appartient au corridor qui suit naturellement le même axe.
+3. PROXIMITÉ — un village va vers la tournée dont le centroïde géographique est le plus proche.
+4. ANTI-ZIGZAG — éviter les retours arrière, les branches isolées, les cassures de séquence.
+5. STABILITÉ — ne déplacer un village QUE si le gain géographique ou de corridor est réel (> 5 km).
+
+═══ FORMAT DE RÉPONSE ═══
+
+Renvoie UNIQUEMENT ce JSON valide (tous les villages doivent être présents, chacun dans une seule tournée) :
+{
+  "raisonnement": "2-3 phrases : corridors identifiés, échanges effectués, équilibre obtenu",
+  "tours": [
+    { "id": ${tours[0].id}, "stops": ["NomCommune1", "NomCommune2"] },
+    { "id": ${tours[1].id}, "stops": ["NomCommune3"] }${n > 2 ? ',\n    ...' : ''}
+  ]
+}
+
+Les noms doivent être EXACTEMENT ceux fournis ci-dessus. JSON uniquement :`,
+        },
+      ],
+    });
+
+    const tb = msg.content.find(b => b.type === "text");
+    if (!tb || tb.type !== "text") throw new Error("No text");
+    const match = tb.text.match(/\{[\s\S]*\}/);
+    if (!match) throw new Error("No JSON");
+    const parsed = JSON.parse(match[0]);
+    if (Array.isArray(parsed.tours)) {
+      aiTours = parsed.tours;
+    }
+    if (typeof parsed.raisonnement === "string") aiReasoning = parsed.raisonnement;
+  } catch {
+    res.status(500).json({ error: "ai_error", message: "Erreur lors de l'analyse IA multi-tournées." });
+    return;
+  }
+
+  if (!aiTours) {
+    res.status(500).json({ error: "ai_error", message: "Réponse IA invalide." });
+    return;
+  }
+
+  // ── Step 3: Map AI names back to stop objects ──────────────────────────────
+  const allByName = new Map<string, typeof allStops[0]>();
+  for (const s of allStops) allByName.set(norm(s.name), s);
+
+  // Build per-tour stop lists from AI response
+  const tourById = new Map<number, TourInput>(tours.map(t => [t.id, t]));
+
+  let newTourStops: Stop[][] = tours.map(() => [] as Stop[]);
+
+  for (const aiTour of aiTours) {
+    const tourIdx = tours.findIndex(t => t.id === aiTour.id);
+    if (tourIdx < 0) continue;
+    for (const name of aiTour.stops) {
+      const found = allByName.get(norm(name));
+      if (found) {
+        newTourStops[tourIdx].push({
+          name: found.name,
+          postalCode: found.postalCode,
+          lat: found.lat,
+          lng: found.lng,
+          order: 0,
+        });
+        allByName.delete(norm(name)); // mark as assigned
+      }
+    }
+  }
+
+  // ── Step 4: Recover stops the AI may have dropped ─────────────────────────
+  // Corridor-locked stops return to their original tour
+  // Distributable stops go to the nearest-centroid tour
+  const tmpCentroids = newTourStops.map(centroid);
+
+  for (const [, s] of allByName) {
+    const stop: Stop = { name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: 0 };
+    const tag = corridorTags.get(norm(s.name));
+
+    if (tag && !tag.distributable) {
+      // Respect corridor lock: return to original tour
+      newTourStops[s._tourIdx].push(stop);
+    } else {
+      // Find nearest centroid among current new tour centroids
+      let nearestIdx = s._tourIdx;
+      let nearestDist = Infinity;
+      for (let ti = 0; ti < newTourStops.length; ti++) {
+        const c = tmpCentroids[ti];
+        if (!c) continue;
+        const d = haversine(s.lat, s.lng, c.lat, c.lng);
+        if (d < nearestDist) { nearestDist = d; nearestIdx = ti; }
+      }
+      newTourStops[nearestIdx].push(stop);
+    }
+  }
+
+  // ── Step 5: Enforce proportional balance ──────────────────────────────────
+  // Ensure no tour is over-full or under-full beyond the tolerance
+  newTourStops = enforceMultiBalance(newTourStops, corridorTags, hardMin, tolerance);
+
+  // Hard floor: if any tour is below hardMin, pull from the largest
+  for (let ti = 0; ti < newTourStops.length; ti++) {
+    while (newTourStops[ti].length < hardMin) {
+      const largestIdx = newTourStops.reduce((best, t, i) =>
+        t.length > newTourStops[best].length && i !== ti ? i : best, 0);
+      if (newTourStops[largestIdx].length <= 1) break;
+      newTourStops[ti].push(newTourStops[largestIdx].splice(1, 1)[0]);
+    }
+  }
+
+  // ── Step 6: Reorder each tour (keep original departure, then nearest-neighbor) ──
+  const orderedTours = newTourStops.map((stops, ti) => {
+    const origFirst = tours[ti].stops[0];
+    return reorderTour(stops, origFirst);
+  });
+
+  // ── Step 7: Build response ─────────────────────────────────────────────────
+  res.json({
+    raisonnement: aiReasoning,
+    tours: tours.map((t, ti) => ({
+      id: t.id,
+      stops: orderedTours[ti],
+      totalDistance: totalDistance(orderedTours[ti]),
+    })),
+  });
+});
+
+// ── Legacy 2-tour endpoint (kept for backward compatibility) ──────────────────
 export interface CorridorTag {
   name: string;
   distributable: boolean;
-  loyaltyRatio: number;   // distToOther / distToOwn (higher = more locked)
-  isHub: boolean;         // true if closest stop to its tour's centroid
+  loyaltyRatio: number;
+  isHub: boolean;
 }
 
-function computeCorridorTags(
-  stopsA: Stop[],
-  stopsB: Stop[]
-): Map<string, CorridorTag> {
+function computeCorridorTags(stopsA: Stop[], stopsB: Stop[]): Map<string, CorridorTag> {
   const tags = new Map<string, CorridorTag>();
   const normName = (s: string) => s.toLowerCase().trim();
-
   const centA = centroid(stopsA);
   const centB = centroid(stopsB);
   if (!centA || !centB) return tags;
 
-  // Identify the hub of each tour (stop closest to its centroid)
   const hubA = stopsA.reduce((best, s) => {
     const d = haversine(s.lat, s.lng, centA.lat, centA.lng);
     return d < best.dist ? { stop: s, dist: d } : best;
@@ -190,18 +536,11 @@ function computeCorridorTags(
 
   for (const s of stopsA) tagStop(s, centA, centB, hubA);
   for (const s of stopsB) tagStop(s, centB, centA, hubB);
-
   return tags;
 }
 
-// ── Force count balance — corridor-aware ─────────────────────────────────────
-// Only moves stops that are distributable (not corridor-locked).
-// Falls back to moving locked stops if no distributable candidates remain.
 function enforceBalance(
-  larger: Stop[],
-  smaller: Stop[],
-  maxDiffRatio: number,
-  corridorTags: Map<string, CorridorTag>
+  larger: Stop[], smaller: Stop[], maxDiffRatio: number, corridorTags: Map<string, CorridorTag>
 ): { larger: Stop[]; smaller: Stop[] } {
   const total = larger.length + smaller.length;
   const maxDiff = Math.ceil(total * maxDiffRatio);
@@ -211,42 +550,29 @@ function enforceBalance(
   while (diff > maxDiff && larger.length > 1) {
     const cent = centroid(smaller);
     if (!cent) break;
-
-    // Prefer distributable candidates (skip index 0 = departure)
     const candidateIndices = larger
       .map((s, i) => ({ i, s, distributable: corridorTags.get(normName(s.name))?.distributable ?? true }))
       .filter(({ i }) => i > 0);
-
-    // First try distributable only; fall back to all if none available
     const pool = candidateIndices.filter(c => c.distributable).length > 0
       ? candidateIndices.filter(c => c.distributable)
       : candidateIndices;
-
     let bestIdx = pool[0].i;
     let bestDist = Infinity;
     for (const { i, s } of pool) {
       const d = haversine(s.lat, s.lng, cent.lat, cent.lng);
       if (d < bestDist) { bestDist = d; bestIdx = i; }
     }
-
     const [moved] = larger.splice(bestIdx, 1);
     smaller.push(moved);
     diff = larger.length - smaller.length;
   }
-
   return { larger, smaller };
 }
 
-interface Depot { name: string; lat: number; lng: number; }
-
 router.post("/tours/rebalance", async (req, res) => {
   const { stopsA, stopsB, nameA, nameB, depotA, depotB } = req.body as {
-    stopsA: Stop[];
-    stopsB: Stop[];
-    nameA: string;
-    nameB: string;
-    depotA?: Depot | null;
-    depotB?: Depot | null;
+    stopsA: Stop[]; stopsB: Stop[]; nameA: string; nameB: string;
+    depotA?: Depot | null; depotB?: Depot | null;
   };
 
   if (!Array.isArray(stopsA) || !Array.isArray(stopsB)) {
@@ -255,37 +581,29 @@ router.post("/tours/rebalance", async (req, res) => {
   }
 
   const total = stopsA.length + stopsB.length;
-  // Target: each tour gets ≈ half; allow ±3 stops or 15% whichever is larger
   const targetEach = Math.round(total / 2);
   const tolerance = Math.max(3, Math.round(total * 0.15));
   const minA = Math.max(1, targetEach - tolerance);
   const maxA = Math.min(total - 1, targetEach + tolerance);
   const minB = total - maxA;
   const maxB = total - minA;
-
   const normalize = (s: string) => s.toLowerCase().trim();
 
-  // ── Loi d'appartenance corridor ───────────────────────────────────────────
-  // Calcule pour chaque arrêt s'il est VERROUILLÉ (trop ancré dans son corridor)
-  // ou DISTRIBUABLE (en zone frontière, peut migrer vers l'autre tournée).
   const corridorTags = computeCorridorTags(stopsA, stopsB);
-
   const allStops = [
     ...stopsA.map((s, i) => ({ ...s, _origin: "A" as const, _idx: i })),
     ...stopsB.map((s, i) => ({ ...s, _origin: "B" as const, _idx: i })),
   ];
 
-  // Affiche pour chaque arrêt son statut corridor dans le prompt
   const stopList = allStops.map((s, i) => {
     const tag = corridorTags.get(normalize(s.name));
     const status = tag
-      ? (tag.isHub
-          ? `🔒HUB`
+      ? (tag.isHub ? `🔒HUB`
           : tag.distributable
             ? `✅DISTRIBUABLE(ratio=${tag.loyaltyRatio.toFixed(2)})`
             : `🔒VERROUILLÉ(ratio=${tag.loyaltyRatio.toFixed(2)})`)
       : `✅DISTRIBUABLE`;
-    return `${i + 1}. [${s._origin}] ${s.name} (${s.postalCode}) lat=${s.lat.toFixed(4)}, lng=${s.lng.toFixed(4)} — ${status}`;
+    return `${i + 1}. [${s._origin}] ${s.name} (${s.postalCode}) — ${status}`;
   }).join("\n");
 
   let aiAssignment: { tourA: string[]; tourB: string[] } | null = null;
@@ -295,94 +613,36 @@ router.post("/tours/rebalance", async (req, res) => {
     const msg = await anthropic.messages.create({
       model: "claude-haiku-4-5",
       max_tokens: 4096,
-      messages: [
-        {
-          role: "user",
-          content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles de Minimo.
-
-═══ DÉFINITIONS CLÉS (ne pas confondre) ═══
-
-DÉPÔT : point réel de départ du chauffeur (peut être hors de la zone desservie).
-HUB : premier pôle logistique structurant À L'INTÉRIEUR de la zone de tournée (centroïde local, organise les villages du secteur).
-CORRIDOR : axe logistique regroupant des communes selon leur continuité routière et spatiale.
-Un dépôt n'est jamais un hub. Le hub structure la logique territoriale.
+      messages: [{
+        role: "user",
+        content: `Tu es un expert en logistique de livraison française (GLS / La Poste). Tu dois redistribuer des villages entre deux tournées selon les règles de Minimo.
 
 TOURNÉES :
-- "${nameA}" (A) : actuellement ${stopsA.length} arrêts${depotA ? ` — Dépôt : ${depotA.name} (lat=${depotA.lat.toFixed(4)}, lng=${depotA.lng.toFixed(4)}) — Hub estimé : commune la plus centrale de A` : ''}
-- "${nameB}" (B) : actuellement ${stopsB.length} arrêts${depotB ? ` — Dépôt : ${depotB.name} (lat=${depotB.lat.toFixed(4)}, lng=${depotB.lng.toFixed(4)}) — Hub estimé : commune la plus centrale de B` : ''}
-- Total à redistribuer : ${total} arrêts
+- "${nameA}" (A) : actuellement ${stopsA.length} arrêts${depotA ? ` — Dépôt : ${depotA.name}` : ''}
+- "${nameB}" (B) : actuellement ${stopsB.length} arrêts${depotB ? ` — Dépôt : ${depotB.name}` : ''}
+- Total : ${total} arrêts
 
-ARRÊTS (avec origine et coordonnées GPS) :
+ARRÊTS :
 ${stopList}
 
-═══ LOI D'APPARTENANCE CORRIDOR (pré-traitement algorithmique) ═══
-
-Chaque arrêt a été analysé automatiquement et porte un statut :
-
-🔒 VERROUILLÉ  — ce village est profondément ancré dans son corridor d'origine.
-   Son ratio d'appartenance (distanceAutreCorr / distancePropCorr) dépasse ${CORRIDOR_LOCK_THRESHOLD}.
-   Tu NE DOIS PAS le déplacer sauf si c'est absolument impossible d'équilibrer autrement.
-
-🔒 HUB — hub central de sa tournée. Toujours verrouillé. Ne jamais déplacer.
-
-✅ DISTRIBUABLE — village en zone frontière entre les deux corridors.
-   Son ratio d'appartenance est ≤ ${CORRIDOR_LOCK_THRESHOLD}.
-   Il peut être transféré si les règles de substitution le justifient.
-
-IMPORTANT : ne déplace QUE les arrêts ✅DISTRIBUABLE sauf nécessité absolue.
-
-═══ RÈGLES DE SUBSTITUTION (par ordre de priorité) ═══
-
-0. LOI D'APPARTENANCE CORRIDOR [priorité 0 — absolue]
-   Ne jamais déplacer un arrêt 🔒VERROUILLÉ ou 🔒HUB sauf si l'équilibre est impossible sans eux.
-
-1. COHÉRENCE ROUTIÈRE / CORRIDOR [priorité 1]
-   Un village appartient au corridor qui suit naturellement le même axe routier.
-   Identifie les corridors principaux (axes structurants) et secondaires (branches de desserte) pour chaque tournée.
-   Rattache chaque village à la tournée dont le corridor le prolonge naturellement.
-   Les villages d'un même corridor ne doivent jamais être scindés sans raison impérative.
-
-2. PROXIMITÉ GÉOGRAPHIQUE [priorité 2]
-   Transfère un village vers l'autre tournée seulement si le gain est STRICTEMENT > 5 km.
-   En dessous de 5 km, conserve le village dans sa tournée d'origine (règle de stabilité).
-
-3. POINT RELAIS [priorité 3]
-   Un village à ≤ 10 km d'un point relais d'une autre tournée peut y être rattaché s'il est plus proche de ce relais que du sien.
-
-4. HUB [priorité 4]
-   Un village nettement plus proche du hub interne d'une autre tournée peut être transféré.
-   Rappel : le hub est la commune centrale de la zone (pas le dépôt du chauffeur).
-
-5. ANTI-ZIGZAG [priorité 5]
-   Un village créant un retour arrière, une branche isolée ou une cassure de séquence doit être transféré à la tournée qui prolonge son axe naturellement.
-
-═══ CONTRAINTES OBLIGATOIRES ═══
-
-ÉQUILIBRE DE CHARGE (non négociable) :
+CONTRAINTES :
 - Tournée A : entre ${minA} et ${maxA} arrêts
 - Tournée B : entre ${minB} et ${maxB} arrêts
-- Les deux livreurs doivent avoir des volumes comparables. Ne vide pas une tournée au profit de l'autre.
+- Ne déplacer que les ✅DISTRIBUABLE sauf nécessité absolue
+- Ne jamais déplacer les 🔒HUB
 
-NON-CHEVAUCHEMENT : chaque village figure dans exactement UNE tournée.
-STABILITÉ : ne déplace un village que si le gain géographique ou de corridor est réel et justifié.
-
-═══ FORMAT DE RÉPONSE ═══
-
-Renvoie UNIQUEMENT ce JSON valide :
+Renvoie UNIQUEMENT ce JSON :
 {
-  "raisonnement": "2-3 phrases : corridors identifiés pour chaque tournée, transferts effectués, équilibre obtenu (ex: X arrêts chacune)",
-  "tourA": ["NomCommune1", "NomCommune2", ...],
-  "tourB": ["NomCommune3", "NomCommune4", ...]
-}
-
-Les noms doivent être exactement ceux fournis ci-dessus. Réponse JSON uniquement :`,
-        },
-      ],
+  "raisonnement": "2-3 phrases",
+  "tourA": ["NomCommune1", ...],
+  "tourB": ["NomCommune2", ...]
+}`,
+      }],
     });
 
-    const textBlock = msg.content.find((b) => b.type === "text");
-    if (!textBlock || textBlock.type !== "text") throw new Error("No text");
-    const match = textBlock.text.match(/\{[\s\S]*\}/);
+    const tb = msg.content.find(b => b.type === "text");
+    if (!tb || tb.type !== "text") throw new Error("No text");
+    const match = tb.text.match(/\{[\s\S]*\}/);
     if (!match) throw new Error("No JSON");
     const parsed = JSON.parse(match[0]);
     if (Array.isArray(parsed.tourA) && Array.isArray(parsed.tourB)) {
@@ -399,35 +659,28 @@ Les noms doivent être exactement ceux fournis ci-dessus. Réponse JSON uniqueme
     return;
   }
 
-  // Map AI names back to stop objects
-  const allByName = new Map<string, (typeof allStops)[0]>();
+  const allByName = new Map<string, typeof allStops[0]>();
   for (const s of allStops) allByName.set(normalize(s.name), s);
 
   const resolveGroup = (names: string[]): Stop[] =>
-    names
-      .map((n) => {
-        const found = allByName.get(normalize(n));
-        if (!found) return null;
-        return { name: found.name, postalCode: found.postalCode, lat: found.lat, lng: found.lng, order: 0 };
-      })
-      .filter((s): s is Stop => s !== null);
+    names.map(n => {
+      const found = allByName.get(normalize(n));
+      if (!found) return null;
+      return { name: found.name, postalCode: found.postalCode, lat: found.lat, lng: found.lng, order: 0 };
+    }).filter((s): s is Stop => s !== null);
 
   let newA = resolveGroup(aiAssignment.tourA);
   let newB = resolveGroup(aiAssignment.tourB);
 
-  // Recover any stops the AI may have dropped
-  // Corridor-locked stops go back to their origin tour; others go to nearest centroid
-  const coveredNames = new Set([...newA, ...newB].map((s) => normalize(s.name)));
+  const coveredNames = new Set([...newA, ...newB].map(s => normalize(s.name)));
   for (const s of allStops) {
     if (!coveredNames.has(normalize(s.name))) {
       const stop: Stop = { name: s.name, postalCode: s.postalCode, lat: s.lat, lng: s.lng, order: 0 };
       const tag = corridorTags.get(normalize(s.name));
-      // Respect corridor lock: return the stop to its original tour if locked
       if (tag && !tag.distributable) {
         if (s._origin === "A") newA.push(stop); else newB.push(stop);
       } else {
-        const cA = centroid(newA);
-        const cB = centroid(newB);
+        const cA = centroid(newA); const cB = centroid(newB);
         const distA = cA ? haversine(s.lat, s.lng, cA.lat, cA.lng) : Infinity;
         const distB = cB ? haversine(s.lat, s.lng, cB.lat, cB.lng) : Infinity;
         if (distA <= distB) newA.push(stop); else newB.push(stop);
@@ -435,21 +688,15 @@ Les noms doivent être exactement ceux fournis ci-dessus. Réponse JSON uniqueme
     }
   }
 
-  // ── Safety: enforce count balance if AI ignored the constraint ─────────────
-  // Corridor-aware: only migrate distributable stops; fall back to locked if needed.
   if (newA.length > newB.length) {
-    const result = enforceBalance(newA, newB, 0.20, corridorTags);
-    newA = result.larger; newB = result.smaller;
+    const r = enforceBalance(newA, newB, 0.20, corridorTags); newA = r.larger; newB = r.smaller;
   } else if (newB.length > newA.length) {
-    const result = enforceBalance(newB, newA, 0.20, corridorTags);
-    newB = result.larger; newA = result.smaller;
+    const r = enforceBalance(newB, newA, 0.20, corridorTags); newB = r.larger; newA = r.smaller;
   }
 
-  // Absolute minimum: at least 1 stop per tour
-  if (newA.length === 0 && newB.length > 1) { newA.push(newB.splice(1, 1)[0]); }
-  if (newB.length === 0 && newA.length > 1) { newB.push(newA.splice(1, 1)[0]); }
+  if (newA.length === 0 && newB.length > 1) newA.push(newB.splice(1, 1)[0]);
+  if (newB.length === 0 && newA.length > 1) newB.push(newA.splice(1, 1)[0]);
 
-  // Preserve original departure if still present, then reorder with nearest-neighbor
   const firstA = stopsA[0] ? (newA.find(s => normalize(s.name) === normalize(stopsA[0].name)) ?? newA[0]) : newA[0];
   const firstB = stopsB[0] ? (newB.find(s => normalize(s.name) === normalize(stopsB[0].name)) ?? newB[0]) : newB[0];
 

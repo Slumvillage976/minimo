@@ -17,7 +17,6 @@ import {
   Loader2,
   Inbox,
   ArrowRight,
-  ArrowLeft,
   Sparkles,
   Save,
   ChevronRight,
@@ -90,6 +89,20 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'stops_asc', label: 'Étapes ↑' },
   { value: 'stops_desc', label: 'Étapes ↓' },
 ];
+
+// ── 10-colour palette for N-tour comparison columns ──────────────────────────
+const TOUR_PALETTE = [
+  { dot: 'bg-blue-500',   header: 'text-blue-700',   added: 'bg-blue-50 border-blue-200',   depart: 'bg-blue-500 text-white' },
+  { dot: 'bg-emerald-500',header: 'text-emerald-700',added: 'bg-emerald-50 border-emerald-200',depart: 'bg-emerald-500 text-white' },
+  { dot: 'bg-orange-500', header: 'text-orange-700', added: 'bg-orange-50 border-orange-200',depart: 'bg-orange-500 text-white' },
+  { dot: 'bg-violet-500', header: 'text-violet-700', added: 'bg-violet-50 border-violet-200',depart: 'bg-violet-500 text-white' },
+  { dot: 'bg-rose-500',   header: 'text-rose-700',   added: 'bg-rose-50 border-rose-200',   depart: 'bg-rose-500 text-white' },
+  { dot: 'bg-amber-500',  header: 'text-amber-700',  added: 'bg-amber-50 border-amber-200', depart: 'bg-amber-500 text-white' },
+  { dot: 'bg-cyan-500',   header: 'text-cyan-700',   added: 'bg-cyan-50 border-cyan-200',   depart: 'bg-cyan-500 text-white' },
+  { dot: 'bg-indigo-500', header: 'text-indigo-700', added: 'bg-indigo-50 border-indigo-200',depart: 'bg-indigo-500 text-white' },
+  { dot: 'bg-lime-600',   header: 'text-lime-700',   added: 'bg-lime-50 border-lime-200',   depart: 'bg-lime-600 text-white' },
+  { dot: 'bg-teal-500',   header: 'text-teal-700',   added: 'bg-teal-50 border-teal-200',   depart: 'bg-teal-500 text-white' },
+] as const;
 
 const MODE_LABELS: Record<string, string> = {
   auto: 'Automatique',
@@ -184,15 +197,14 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
   const [compareIds, setCompareIds] = useState<number[]>([]);
   const [compareMode, setCompareMode] = useState(false);
 
-  // Local editable stops in compare mode
-  const [localA, setLocalA] = useState<SavedStop[]>([]);
-  const [localB, setLocalB] = useState<SavedStop[]>([]);
+  // Local editable stops in compare mode — indexed by position in compareTours
+  const [localStops, setLocalStops] = useState<SavedStop[][]>([]);
   const [isRebalancing, setIsRebalancing] = useState(false);
   const [aiReasoning, setAiReasoning] = useState('');
-  const [savingA, setSavingA] = useState(false);
-  const [savingB, setSavingB] = useState(false);
-  const [savedA, setSavedA] = useState(false);
-  const [savedB, setSavedB] = useState(false);
+  const [savingTours, setSavingTours] = useState<boolean[]>([]);
+  const [savedTours, setSavedTours] = useState<boolean[]>([]);
+  // Inline transfer menu: { tourIdx, stopIdx }
+  const [transferMenu, setTransferMenu] = useState<{ tourIdx: number; stopIdx: number } | null>(null);
 
   // ── Edit stops ──────────────────────────────────────────────────────────
   const [editingTourId, setEditingTourId] = useState<number | null>(null);
@@ -447,48 +459,44 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
   const toggleCompare = (id: number) => {
     setCompareIds(prev => {
       if (prev.includes(id)) return prev.filter(x => x !== id);
-      if (prev.length >= 2) return prev;
+      if (prev.length >= 10) return prev; // max 10 tours
       return [...prev, id];
     });
   };
 
   const compareTours = tours.filter(t => compareIds.includes(t.id));
 
-  // Init local stops when both tours are selected
+  // Init local stops whenever the selected tours change
   useEffect(() => {
-    if (compareTours.length === 2) {
-      setLocalA([...compareTours[0].stops]);
-      setLocalB([...compareTours[1].stops]);
+    if (compareTours.length >= 2) {
+      setLocalStops(compareTours.map(t => [...t.stops]));
       setAiReasoning('');
-      setSavedA(false);
-      setSavedB(false);
+      setSavingTours(compareTours.map(() => false));
+      setSavedTours(compareTours.map(() => false));
+      setTransferMenu(null);
     }
   }, [compareIds.join(','), compareTours.length]);
 
-  const distA = useMemo(() => calcDist(localA), [localA]);
-  const distB = useMemo(() => calcDist(localB), [localB]);
-  const origDistA = compareTours[0]?.totalDistance ?? 0;
-  const origDistB = compareTours[1]?.totalDistance ?? 0;
+  // Per-tour distances
+  const localDists = useMemo(() => localStops.map(calcDist), [localStops]);
 
-  // Transfer a stop from A→B or B→A
-  const transferAtoB = (idx: number) => {
-    const stop = localA[idx];
-    setLocalA(prev => prev.filter((_, i) => i !== idx));
-    setLocalB(prev => [...prev, { ...stop, order: prev.length + 1 }]);
-  };
-  const transferBtoA = (idx: number) => {
-    const stop = localB[idx];
-    setLocalB(prev => prev.filter((_, i) => i !== idx));
-    setLocalA(prev => [...prev, { ...stop, order: prev.length + 1 }]);
+  // Transfer stop from one tour to another
+  const transferStop = (fromTourIdx: number, stopIdx: number, toTourIdx: number) => {
+    setLocalStops(prev => {
+      const next = prev.map(arr => [...arr]);
+      const [moved] = next[fromTourIdx].splice(stopIdx, 1);
+      next[toTourIdx] = [...next[toTourIdx], { ...moved, order: next[toTourIdx].length + 1 }];
+      return next;
+    });
+    setTransferMenu(null);
   };
 
   const resetLocal = () => {
     if (compareTours.length < 2) return;
-    setLocalA([...compareTours[0].stops]);
-    setLocalB([...compareTours[1].stops]);
+    setLocalStops(compareTours.map(t => [...t.stops]));
     setAiReasoning('');
-    setSavedA(false);
-    setSavedB(false);
+    setSavedTours(compareTours.map(() => false));
+    setTransferMenu(null);
   };
 
   const handleAiRebalance = async () => {
@@ -496,87 +504,77 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
     setIsRebalancing(true);
     setAiReasoning('');
     try {
-      const res = await fetch(`${BASE}/api/tours/rebalance`, {
+      const res = await fetch(`${BASE}/api/tours/rebalance-multi`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          stopsA: localA,
-          stopsB: localB,
-          nameA: compareTours[0].name,
-          nameB: compareTours[1].name,
-          depotA: compareTours[0].depot ?? null,
-          depotB: compareTours[1].depot ?? null,
+          tours: compareTours.map((t, ti) => ({
+            id: t.id,
+            name: t.name,
+            stops: localStops[ti] ?? t.stops,
+            depot: t.depot ?? null,
+          })),
         }),
       });
       if (!res.ok) throw new Error('API error');
       const data = await res.json();
-      setLocalA(data.tourA.stops);
-      setLocalB(data.tourB.stops);
+      if (Array.isArray(data.tours)) {
+        // data.tours is ordered by tourId — map back by id
+        const newStops = compareTours.map(t => {
+          const found = data.tours.find((dt: { id: number; stops: SavedStop[] }) => dt.id === t.id);
+          return found ? found.stops : (localStops[compareTours.indexOf(t)] ?? t.stops);
+        });
+        setLocalStops(newStops);
+      }
       if (data.raisonnement) setAiReasoning(data.raisonnement);
-      setSavedA(false);
-      setSavedB(false);
+      setSavedTours(compareTours.map(() => false));
     } finally {
       setIsRebalancing(false);
     }
   };
 
-  const handleSaveTour = async (tourIdx: 0 | 1) => {
+  const handleSaveTour = async (tourIdx: number) => {
     const tour = compareTours[tourIdx];
-    const stops = tourIdx === 0 ? localA : localB;
-    const dist = tourIdx === 0 ? distA : distB;
-    const setSaving = tourIdx === 0 ? setSavingA : setSavingB;
-    const setSaved = tourIdx === 0 ? setSavedA : setSavedB;
+    const stops = localStops[tourIdx] ?? [];
+    const dist = localDists[tourIdx] ?? 0;
 
-    setSaving(true);
+    setSavingTours(prev => { const n = [...prev]; n[tourIdx] = true; return n; });
     try {
       await fetch(`${BASE}/api/tours/${tour.id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: tour.name,
-          stops,
-          totalDistance: dist,
-          stopCount: stops.length,
-        }),
+        body: JSON.stringify({ name: tour.name, stops, totalDistance: dist, stopCount: stops.length }),
       });
-      setSaved(true);
+      setSavedTours(prev => { const n = [...prev]; n[tourIdx] = true; return n; });
       setTours(prev => prev.map(t => t.id === tour.id
         ? { ...t, stops, totalDistance: dist, stopCount: stops.length }
         : t
       ));
-      setTimeout(() => setSaved(false), 3000);
+      setTimeout(() => setSavedTours(prev => { const n = [...prev]; n[tourIdx] = false; return n; }), 3000);
     } finally {
-      setSaving(false);
+      setSavingTours(prev => { const n = [...prev]; n[tourIdx] = false; return n; });
     }
   };
 
-  const hasChangesA = useMemo(() => {
-    if (!compareTours[0]) return false;
-    const orig = compareTours[0].stops.map(s => s.name).sort().join('|');
-    const curr = localA.map(s => s.name).sort().join('|');
-    return orig !== curr;
-  }, [localA, compareTours[0]?.id]);
+  // Per-tour has-changes and diff sets
+  const compareIdsKey = compareIds.join(',');
+  const hasChanges = useMemo(() =>
+    compareTours.map((t, ti) => {
+      const orig = t.stops.map(s => s.name).sort().join('|');
+      const curr = (localStops[ti] ?? []).map(s => s.name).sort().join('|');
+      return orig !== curr;
+    }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [localStops, compareIdsKey]);
 
-  const hasChangesB = useMemo(() => {
-    if (!compareTours[1]) return false;
-    const orig = compareTours[1].stops.map(s => s.name).sort().join('|');
-    const curr = localB.map(s => s.name).sort().join('|');
-    return orig !== curr;
-  }, [localB, compareTours[1]?.id]);
+  const origNames = useMemo(() =>
+    compareTours.map(t => new Set(t.stops.map(s => s.name))),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [compareIdsKey]);
 
-  // Diff sets — compared against the ORIGINAL tours (before any edits)
-  const origNamesA = useMemo(() => new Set(compareTours[0]?.stops.map(s => s.name) ?? []), [compareTours[0]?.id]);
-  const origNamesB = useMemo(() => new Set(compareTours[1]?.stops.map(s => s.name) ?? []), [compareTours[1]?.id]);
-  const currNamesA = useMemo(() => new Set(localA.map(s => s.name)), [localA]);
-  const currNamesB = useMemo(() => new Set(localB.map(s => s.name)), [localB]);
-  // Stops that are NEW in column A (arrived from B) → show green
-  const addedToA   = useMemo(() => new Set([...currNamesA].filter(n => !origNamesA.has(n))), [currNamesA, origNamesA]);
-  // Stops that LEFT column A (now in B) → show as red ghost in A
-  const removedFromA = useMemo(() => (compareTours[0]?.stops ?? []).filter(s => !currNamesA.has(s.name)), [currNamesA, compareTours[0]?.id]);
-  // Stops that are NEW in column B (arrived from A) → show green
-  const addedToB   = useMemo(() => new Set([...currNamesB].filter(n => !origNamesB.has(n))), [currNamesB, origNamesB]);
-  // Stops that LEFT column B (now in A) → show as red ghost in B
-  const removedFromB = useMemo(() => (compareTours[1]?.stops ?? []).filter(s => !currNamesB.has(s.name)), [currNamesB, compareTours[1]?.id]);
+  const currNames = useMemo(() =>
+    localStops.map(stops => new Set(stops.map(s => s.name))),
+  [localStops]);
 
   if (loading) {
     return (
@@ -660,9 +658,10 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
       {compareMode && (
         <div className="bg-primary/5 border border-primary/15 rounded-xl px-3 py-2.5 text-xs text-primary font-medium flex items-center gap-2">
           <GitCompare className="w-3.5 h-3.5 shrink-0" />
-          {compareIds.length === 0 && "Sélectionnez 2 tournées à comparer"}
-          {compareIds.length === 1 && "Sélectionnez une 2ème tournée"}
-          {compareIds.length === 2 && "Comparaison active — déplacez les arrêts ou rééquilibrez avec l'IA"}
+          {compareIds.length === 0 && "Sélectionnez 2 à 10 tournées à comparer"}
+          {compareIds.length === 1 && "Sélectionnez au moins une 2ème tournée (10 max)"}
+          {compareIds.length >= 2 && compareIds.length < 10 && `${compareIds.length} tournées sélectionnées — rééquilibrez avec l'IA ou ajoutez-en d'autres`}
+          {compareIds.length === 10 && "10 tournées sélectionnées (maximum atteint)"}
         </div>
       )}
 
@@ -702,7 +701,7 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
                   {compareMode && (
                     <button
                       onClick={() => toggleCompare(tour.id)}
-                      disabled={!isSelected && compareIds.length >= 2}
+                      disabled={!isSelected && compareIds.length >= 10}
                       className="mt-0.5 text-primary disabled:text-muted-foreground/30 transition-colors"
                     >
                       {isSelected ? <CheckSquare className="w-4 h-4" /> : <Square className="w-4 h-4" />}
@@ -1155,9 +1154,9 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
         </AnimatePresence>
       </div>
 
-      {/* ── Comparison + Transfer Panel ── */}
+      {/* ── Multi-tour Comparison + Rebalancing Panel (2–10 tournées) ── */}
       <AnimatePresence>
-        {compareMode && compareIds.length === 2 && compareTours.length === 2 && (
+        {compareMode && compareIds.length >= 2 && compareTours.length >= 2 && (
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1169,7 +1168,9 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
             <div className="bg-primary/8 px-4 py-2.5 flex items-center justify-between border-b border-primary/15">
               <div className="flex items-center gap-2">
                 <GitCompare className="w-4 h-4 text-primary" />
-                <span className="text-sm font-bold text-primary">Comparaison & Rééquilibrage</span>
+                <span className="text-sm font-bold text-primary">
+                  Rééquilibrage · {compareTours.length} tournées
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -1195,8 +1196,8 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
                   Rééquilibrer avec l'IA
                 </button>
                 <button
-                  onClick={() => { setCompareIds([]); setCompareMode(false); }}
-                  title="Fermer la comparaison"
+                  onClick={() => { setCompareIds([]); setCompareMode(false); setTransferMenu(null); }}
+                  title="Fermer"
                   className="w-6 h-6 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -1219,17 +1220,20 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
               )}
             </AnimatePresence>
 
-            {/* Stats bar */}
-            <div className="grid grid-cols-2 divide-x divide-primary/15 border-b border-primary/10">
-              {([{ stops: localA, dist: distA, origDist: origDistA, tour: compareTours[0] }, { stops: localB, dist: distB, origDist: origDistB, tour: compareTours[1] }] as const).map((col, idx) => {
-                const delta = col.dist - col.origDist;
+            {/* Stats bar — one cell per tour, horizontal scroll if many */}
+            <div className="flex overflow-x-auto border-b border-primary/10 divide-x divide-primary/15">
+              {compareTours.map((tour, ti) => {
+                const palette = TOUR_PALETTE[ti % TOUR_PALETTE.length];
+                const dist = localDists[ti] ?? 0;
+                const delta = dist - tour.totalDistance;
+                const stops = localStops[ti] ?? [];
                 return (
-                  <div key={idx} className="px-3 py-2 flex items-center gap-2">
-                    <div className={cn("w-2 h-2 rounded-full shrink-0", idx === 0 ? "bg-primary" : "bg-emerald-500")} />
+                  <div key={tour.id} className="px-3 py-2 flex items-center gap-2 min-w-[140px] flex-shrink-0">
+                    <div className={cn("w-2 h-2 rounded-full shrink-0", palette.dot)} />
                     <div className="flex-1 min-w-0">
-                      <p className="text-[10px] text-muted-foreground font-medium truncate">{col.tour.name}</p>
+                      <p className="text-[10px] text-muted-foreground font-medium truncate">{tour.name}</p>
                       <p className="text-xs font-bold text-foreground">
-                        {col.dist} km · {col.stops.length} arrêts
+                        {dist} km · {stops.length} arr.
                         {Math.abs(delta) > 0.5 && (
                           <span className={cn("ml-1 text-[10px] font-bold", delta < 0 ? "text-emerald-600" : "text-red-500")}>
                             ({delta > 0 ? '+' : ''}{delta.toFixed(1)})
@@ -1242,222 +1246,181 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
               })}
             </div>
 
-            {/* Two-column stop lists */}
-            <div className="grid grid-cols-2 divide-x divide-primary/10">
-              {/* Tour A */}
-              <div className="flex flex-col">
-                <div className="px-3 pt-2 pb-1 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-primary" />
-                    {compareTours[0].name}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">{localA.length} arrêts</span>
-                </div>
-                <div className="flex flex-col gap-0.5 px-2 pb-2 max-h-52 overflow-y-auto">
-                  <AnimatePresence initial={false}>
-                    {localA.map((s, i) => {
-                      const isNew = addedToA.has(s.name);
-                      return (
-                        <motion.div
-                          key={`a-${s.name}`}
-                          layout
-                          initial={{ opacity: 0, x: -8 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: -8, height: 0 }}
-                          transition={{ duration: 0.15 }}
+            {/* N-column stop lists — horizontal scroll */}
+            <div
+              className="flex overflow-x-auto divide-x divide-primary/10"
+              onClick={() => setTransferMenu(null)}
+            >
+              {compareTours.map((tour, ti) => {
+                const palette = TOUR_PALETTE[ti % TOUR_PALETTE.length];
+                const stops = localStops[ti] ?? [];
+                const orig = origNames[ti] ?? new Set<string>();
+                const curr = currNames[ti] ?? new Set<string>();
+                const added = new Set([...curr].filter(n => !orig.has(n)));
+                const removed = (tour.stops).filter(s => !curr.has(s.name));
+
+                return (
+                  <div key={tour.id} className="min-w-[180px] flex-1 flex flex-col">
+                    {/* Column header */}
+                    <div className="px-3 pt-2 pb-1 flex items-center justify-between">
+                      <span className={cn("text-[10px] font-bold uppercase tracking-wider flex items-center gap-1", palette.header)}>
+                        <div className={cn("w-2 h-2 rounded-full", palette.dot)} />
+                        <span className="truncate max-w-[100px]">{tour.name}</span>
+                      </span>
+                      <span className="text-[10px] text-muted-foreground shrink-0">{stops.length} arr.</span>
+                    </div>
+
+                    {/* Stop list */}
+                    <div className="flex flex-col gap-0.5 px-2 pb-1 max-h-52 overflow-y-auto">
+                      <AnimatePresence initial={false}>
+                        {stops.map((s, si) => {
+                          const isNew = added.has(s.name);
+                          const isMenuOpen = transferMenu?.tourIdx === ti && transferMenu?.stopIdx === si;
+                          return (
+                            <motion.div
+                              key={`${ti}-${s.name}`}
+                              layout
+                              initial={{ opacity: 0, y: -4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.12 }}
+                              className={cn(
+                                "relative flex items-center gap-1 group rounded-lg px-1.5 py-0.5 border transition-all",
+                                isNew ? palette.added : "bg-white/70 hover:bg-white border-transparent hover:border-border/50"
+                              )}
+                            >
+                              {/* Departure badge */}
+                              <div className={cn(
+                                "w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0",
+                                si === 0 ? palette.depart : isNew ? palette.depart : "bg-secondary text-muted-foreground"
+                              )}>
+                                {si === 0 ? '⚑' : si + 1}
+                              </div>
+
+                              <span className={cn(
+                                "flex-1 text-[11px] font-medium truncate",
+                                isNew ? "font-semibold" : "text-foreground"
+                              )}>{s.name}</span>
+
+                              {isNew && <span className="text-[8px] font-bold bg-white/60 px-0.5 rounded shrink-0">+</span>}
+
+                              {/* Transfer button — opens dropdown with other tours */}
+                              {compareTours.length > 1 && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setTransferMenu(isMenuOpen ? null : { tourIdx: ti, stopIdx: si });
+                                  }}
+                                  disabled={stops.length === 1}
+                                  title="Transférer vers une autre tournée"
+                                  className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-all disabled:opacity-20 shrink-0"
+                                >
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              )}
+
+                              {/* Transfer dropdown */}
+                              {isMenuOpen && (
+                                <div
+                                  className="absolute right-0 top-6 z-50 bg-white border border-border rounded-xl shadow-xl py-1 min-w-[140px]"
+                                  onClick={e => e.stopPropagation()}
+                                >
+                                  <p className="px-3 py-1 text-[10px] font-bold text-muted-foreground uppercase tracking-wider">Vers tournée :</p>
+                                  {compareTours.map((target, tIdx) => {
+                                    if (tIdx === ti) return null;
+                                    const tp = TOUR_PALETTE[tIdx % TOUR_PALETTE.length];
+                                    return (
+                                      <button
+                                        key={target.id}
+                                        onClick={() => transferStop(ti, si, tIdx)}
+                                        className="w-full text-left px-3 py-1.5 text-xs font-medium flex items-center gap-2 hover:bg-secondary/60 transition-colors"
+                                      >
+                                        <div className={cn("w-2 h-2 rounded-full shrink-0", tp.dot)} />
+                                        <span className="truncate">{target.name}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </motion.div>
+                          );
+                        })}
+
+                        {/* Ghost rows — stops that left this tour */}
+                        {removed.map(s => (
+                          <motion.div
+                            key={`${ti}-removed-${s.name}`}
+                            layout
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{ duration: 0.12 }}
+                            className="flex items-center gap-1 rounded-lg px-1.5 py-0.5 bg-red-50 border border-red-200"
+                          >
+                            <div className="w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0 bg-red-200 text-red-600">−</div>
+                            <span className="flex-1 text-[11px] text-red-400 font-medium truncate line-through">{s.name}</span>
+                          </motion.div>
+                        ))}
+                      </AnimatePresence>
+                      {stops.length === 0 && removed.length === 0 && (
+                        <p className="text-[10px] text-muted-foreground/50 text-center py-3">Aucun arrêt</p>
+                      )}
+                    </div>
+
+                    {/* Save button */}
+                    {(hasChanges[ti]) && (
+                      <div className="px-2 pb-2">
+                        <button
+                          onClick={() => handleSaveTour(ti)}
+                          disabled={savingTours[ti] || savedTours[ti]}
                           className={cn(
-                            "flex items-center gap-1.5 group rounded-lg px-2 py-1 border transition-all",
-                            isNew
-                              ? "bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
-                              : "bg-white/70 hover:bg-white border-transparent hover:border-primary/10"
+                            "w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold border-2 transition-all",
+                            savedTours[ti]
+                              ? "border-emerald-300 text-emerald-600 bg-emerald-50"
+                              : "border-dashed border-primary/30 text-primary hover:bg-primary/5 hover:border-primary/60"
                           )}
                         >
-                          <div className={cn(
-                            "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
-                            i === 0 ? "bg-primary text-white" : isNew ? "bg-emerald-500 text-white" : "bg-secondary text-muted-foreground"
-                          )}>
-                            {i === 0 ? '⚑' : i + 1}
-                          </div>
-                          <span className={cn(
-                            "flex-1 text-xs font-medium truncate",
-                            isNew ? "text-emerald-700 font-semibold" : "text-foreground"
-                          )}>{s.name}</span>
-                          {isNew && <span className="text-[9px] font-bold text-emerald-600 bg-emerald-100 px-1 rounded shrink-0">+</span>}
-                          <button
-                            onClick={() => transferAtoB(i)}
-                            disabled={localB.length === 0 && localA.length === 1}
-                            title="Transférer vers tournée 2"
-                            className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-emerald-600 hover:bg-emerald-50 transition-all disabled:opacity-30"
-                          >
-                            <ArrowRight className="w-3 h-3" />
-                          </button>
-                        </motion.div>
-                      );
-                    })}
-                    {/* Ghost items — stops removed from this tour */}
-                    {removedFromA.map((s) => (
-                      <motion.div
-                        key={`a-removed-${s.name}`}
-                        layout
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.15 }}
-                        className="flex items-center gap-1.5 rounded-lg px-2 py-1 bg-red-50 border border-red-200"
-                      >
-                        <div className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 bg-red-200 text-red-600">
-                          −
-                        </div>
-                        <span className="flex-1 text-xs text-red-400 font-medium truncate line-through">{s.name}</span>
-                        <span className="text-[9px] font-bold text-red-400 bg-red-100 px-1 rounded shrink-0">−</span>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                  {localA.length === 0 && removedFromA.length === 0 && (
-                    <p className="text-[10px] text-muted-foreground/50 text-center py-3">Aucun arrêt</p>
-                  )}
-                </div>
-                {/* Save A */}
-                {hasChangesA && (
-                  <div className="px-2 pb-2">
-                    <button
-                      onClick={() => handleSaveTour(0)}
-                      disabled={savingA || savedA}
-                      className={cn(
-                        "w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold border-2 transition-all",
-                        savedA ? "border-emerald-300 text-emerald-600 bg-emerald-50" :
-                        "border-dashed border-primary/30 text-primary hover:bg-primary/5 hover:border-primary/60"
-                      )}
-                    >
-                      {savingA ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : savedA ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                      {savedA ? 'Sauvegardée' : 'Sauvegarder'}
-                    </button>
+                          {savingTours[ti] ? <Loader2 className="w-3 h-3 animate-spin" /> : savedTours[ti] ? <Check className="w-3 h-3" /> : <Save className="w-3 h-3" />}
+                          {savedTours[ti] ? 'Sauvegardée' : 'Sauvegarder'}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-
-              {/* Tour B */}
-              <div className="flex flex-col">
-                <div className="px-3 pt-2 pb-1 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-                    <div className="w-2 h-2 rounded-full bg-emerald-500" />
-                    {compareTours[1].name}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">{localB.length} arrêts</span>
-                </div>
-                <div className="flex flex-col gap-0.5 px-2 pb-2 max-h-52 overflow-y-auto">
-                  <AnimatePresence initial={false}>
-                    {localB.map((s, i) => {
-                      const isNew = addedToB.has(s.name);
-                      return (
-                        <motion.div
-                          key={`b-${s.name}`}
-                          layout
-                          initial={{ opacity: 0, x: 8 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          exit={{ opacity: 0, x: 8, height: 0 }}
-                          transition={{ duration: 0.15 }}
-                          className={cn(
-                            "flex items-center gap-1.5 group rounded-lg px-2 py-1 border transition-all",
-                            isNew
-                              ? "bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
-                              : "bg-white/70 hover:bg-white border-transparent hover:border-emerald-200"
-                          )}
-                        >
-                          <button
-                            onClick={() => transferBtoA(i)}
-                            disabled={localA.length === 0 && localB.length === 1}
-                            title="Transférer vers tournée 1"
-                            className="opacity-0 group-hover:opacity-100 w-5 h-5 flex items-center justify-center rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-all disabled:opacity-30"
-                          >
-                            <ArrowLeft className="w-3 h-3" />
-                          </button>
-                          {isNew && <span className="text-[9px] font-bold text-emerald-600 bg-emerald-100 px-1 rounded shrink-0">+</span>}
-                          <div className={cn(
-                            "w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0",
-                            i === 0 ? "bg-emerald-500 text-white" : isNew ? "bg-emerald-500 text-white" : "bg-secondary text-muted-foreground"
-                          )}>
-                            {i === 0 ? '⚑' : i + 1}
-                          </div>
-                          <span className={cn(
-                            "flex-1 text-xs font-medium truncate",
-                            isNew ? "text-emerald-700 font-semibold" : "text-foreground"
-                          )}>{s.name}</span>
-                        </motion.div>
-                      );
-                    })}
-                    {/* Ghost items — stops removed from this tour */}
-                    {removedFromB.map((s) => (
-                      <motion.div
-                        key={`b-removed-${s.name}`}
-                        layout
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: 0.15 }}
-                        className="flex items-center gap-1.5 rounded-lg px-2 py-1 bg-red-50 border border-red-200"
-                      >
-                        <span className="text-[9px] font-bold text-red-400 bg-red-100 px-1 rounded shrink-0">−</span>
-                        <div className="w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 bg-red-200 text-red-600">
-                          −
-                        </div>
-                        <span className="flex-1 text-xs text-red-400 font-medium truncate line-through">{s.name}</span>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                  {localB.length === 0 && removedFromB.length === 0 && (
-                    <p className="text-[10px] text-muted-foreground/50 text-center py-3">Aucun arrêt</p>
-                  )}
-                </div>
-                {/* Save B */}
-                {hasChangesB && (
-                  <div className="px-2 pb-2">
-                    <button
-                      onClick={() => handleSaveTour(1)}
-                      disabled={savingB || savedB}
-                      className={cn(
-                        "w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-bold border-2 transition-all",
-                        savedB ? "border-emerald-300 text-emerald-600 bg-emerald-50" :
-                        "border-dashed border-emerald-400/50 text-emerald-600 hover:bg-emerald-50 hover:border-emerald-500"
-                      )}
-                    >
-                      {savingB ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : savedB ? <Check className="w-3.5 h-3.5" /> : <Save className="w-3.5 h-3.5" />}
-                      {savedB ? 'Sauvegardée' : 'Sauvegarder'}
-                    </button>
-                  </div>
-                )}
-              </div>
+                );
+              })}
             </div>
 
-            {/* View on map row */}
-            <div className="border-t border-primary/10">
-              {/* Combined rebalance view */}
-              {onRebalanceMap && (
-                <div className="px-2 pt-2 pb-1">
-                  <button
-                    onClick={() => onRebalanceMap(localA, compareTours[0], localB, compareTours[1])}
-                    className="w-full flex items-center justify-center gap-2 text-xs font-bold py-2 rounded-xl bg-primary text-white hover:bg-primary/90 shadow-sm shadow-primary/30 transition-all"
-                  >
-                    <Map className="w-3.5 h-3.5" />
-                    Visualiser les 2 tournées sur la carte
-                  </button>
-                </div>
-              )}
-              {/* Individual tour views */}
-              <div className="grid grid-cols-2 divide-x divide-primary/10 pb-1">
-                {compareTours.map((tour, idx) => (
-                  <div key={tour.id} className="px-2 pb-1 pt-0.5">
-                    <button
-                      onClick={() => onViewOnMap(tour)}
-                      className="w-full flex items-center justify-center gap-1.5 text-[10px] font-bold py-1.5 rounded-lg border border-primary/20 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all"
-                    >
-                      <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", idx === 0 ? "bg-primary" : "bg-emerald-500")} />
-                      {tour.name.length > 14 ? tour.name.slice(0, 14) + '…' : tour.name}
-                    </button>
-                  </div>
-                ))}
+            {/* Footer — view on map (only for 2 tours) */}
+            {compareTours.length === 2 && onRebalanceMap && (
+              <div className="border-t border-primary/10 px-2 py-2">
+                <button
+                  onClick={() => onRebalanceMap(localStops[0] ?? [], compareTours[0], localStops[1] ?? [], compareTours[1])}
+                  className="w-full flex items-center justify-center gap-2 text-xs font-bold py-2 rounded-xl bg-primary text-white hover:bg-primary/90 shadow-sm shadow-primary/30 transition-all"
+                >
+                  <Map className="w-3.5 h-3.5" />
+                  Visualiser les 2 tournées sur la carte
+                </button>
               </div>
-            </div>
+            )}
+            {compareTours.length > 2 && (
+              <div className="border-t border-primary/10 px-3 py-2">
+                <div className="flex gap-1.5 flex-wrap">
+                  {compareTours.map((tour, ti) => {
+                    const palette = TOUR_PALETTE[ti % TOUR_PALETTE.length];
+                    return (
+                      <button
+                        key={tour.id}
+                        onClick={() => onViewOnMap(tour)}
+                        className="flex items-center gap-1 text-[10px] font-bold py-1 px-2 rounded-lg border border-border/60 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all"
+                      >
+                        <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", palette.dot)} />
+                        {tour.name.length > 12 ? tour.name.slice(0, 12) + '…' : tour.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
