@@ -576,6 +576,36 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
     localStops.map(stops => new Set(stops.map(s => s.name))),
   [localStops]);
 
+  // ── Estimation du nombre de villages à transférer ───────────────────────────
+  // Calculé purement à partir des tailles actuelles des tournées.
+  // min = villages en excédent absolu (au-delà du max autorisé)
+  // max = villages que l'IA pourrait bouger (au-delà de la cible)
+  const rebalanceEstimate = useMemo(() => {
+    if (localStops.length < 2) return null;
+    const total = localStops.reduce((s, t) => s + t.length, 0);
+    const n = localStops.length;
+    const target = total / n;
+    const tolerance = Math.max(2, Math.ceil(total * 0.15));
+    const targetMin = Math.max(1, Math.floor(target - tolerance));
+    const targetMax = Math.ceil(target + tolerance);
+
+    let mustMove = 0;   // excédent absolu : DOIT bouger
+    let couldMove = 0;  // excédent relatif : PEUT bouger
+    const perTour = localStops.map(stops => {
+      const count = stops.length;
+      const excess = count - Math.round(target);     // positif = trop, négatif = manque
+      const mustGive = Math.max(0, count - targetMax); // stops obligatoirement à céder
+      const mayGive  = Math.max(0, count - targetMin); // stops potentiellement à céder
+      const mustGet  = Math.max(0, targetMin - count); // stops obligatoirement à recevoir
+      const mayGet   = Math.max(0, Math.round(target) - count); // stops potentiellement à recevoir
+      mustMove += mustGive;
+      couldMove += mayGive;
+      return { count, excess, mustGive, mayGive, mustGet, mayGet, target: Math.round(target), targetMin, targetMax };
+    });
+    const isBalanced = mustMove === 0 && couldMove === 0;
+    return { min: mustMove, max: couldMove, perTour, target: Math.round(target), targetMin, targetMax, isBalanced };
+  }, [localStops]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20 text-muted-foreground">
@@ -1220,6 +1250,36 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
               )}
             </AnimatePresence>
 
+            {/* ── Estimation des transferts ── */}
+            {rebalanceEstimate && !aiReasoning && (
+              <div className={cn(
+                "px-4 py-2 border-b flex items-center gap-2",
+                rebalanceEstimate.isBalanced
+                  ? "bg-emerald-50/60 border-emerald-100"
+                  : "bg-amber-50/60 border-amber-100"
+              )}>
+                <Info className={cn("w-3.5 h-3.5 shrink-0", rebalanceEstimate.isBalanced ? "text-emerald-500" : "text-amber-500")} />
+                <div className="flex-1 min-w-0">
+                  {rebalanceEstimate.isBalanced ? (
+                    <p className="text-xs font-medium text-emerald-700">
+                      Tournées déjà équilibrées — aucun transfert nécessaire.
+                    </p>
+                  ) : (
+                    <p className="text-xs font-medium text-amber-700">
+                      Transfert estimé&nbsp;:&nbsp;
+                      <span className="font-bold">
+                        {rebalanceEstimate.min === 0
+                          ? `jusqu'à ${rebalanceEstimate.max} village${rebalanceEstimate.max > 1 ? 's' : ''}`
+                          : `${rebalanceEstimate.min} à ${rebalanceEstimate.max} village${rebalanceEstimate.max > 1 ? 's' : ''}`
+                        }
+                      </span>
+                      {' '}· Cible&nbsp;: {rebalanceEstimate.targetMin}–{rebalanceEstimate.targetMax} arrêts / tournée
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Stats bar — one cell per tour, horizontal scroll if many */}
             <div className="flex overflow-x-auto border-b border-primary/10 divide-x divide-primary/15">
               {compareTours.map((tour, ti) => {
@@ -1227,17 +1287,30 @@ export function SavedToursPanel({ onViewOnMap, onEndPointChanged, onRebalanceMap
                 const dist = localDists[ti] ?? 0;
                 const delta = dist - tour.totalDistance;
                 const stops = localStops[ti] ?? [];
+                const est = rebalanceEstimate?.perTour[ti];
                 return (
                   <div key={tour.id} className="px-3 py-2 flex items-center gap-2 min-w-[140px] flex-shrink-0">
                     <div className={cn("w-2 h-2 rounded-full shrink-0", palette.dot)} />
                     <div className="flex-1 min-w-0">
                       <p className="text-[10px] text-muted-foreground font-medium truncate">{tour.name}</p>
-                      <p className="text-xs font-bold text-foreground">
+                      <p className="text-xs font-bold text-foreground flex items-center gap-1 flex-wrap">
                         {dist} km · {stops.length} arr.
                         {Math.abs(delta) > 0.5 && (
-                          <span className={cn("ml-1 text-[10px] font-bold", delta < 0 ? "text-emerald-600" : "text-red-500")}>
+                          <span className={cn("text-[10px] font-bold", delta < 0 ? "text-emerald-600" : "text-red-500")}>
                             ({delta > 0 ? '+' : ''}{delta.toFixed(1)})
                           </span>
+                        )}
+                        {/* Excédent / déficit estimé */}
+                        {est && !rebalanceEstimate?.isBalanced && (
+                          est.mayGive > 0 ? (
+                            <span className="text-[9px] font-bold bg-red-100 text-red-600 px-1 py-0.5 rounded-full leading-none">
+                              −{est.mustGive > 0 ? `${est.mustGive}–` : '0–'}{est.mayGive}
+                            </span>
+                          ) : est.mayGet > 0 ? (
+                            <span className="text-[9px] font-bold bg-emerald-100 text-emerald-600 px-1 py-0.5 rounded-full leading-none">
+                              +0–{est.mayGet}
+                            </span>
+                          ) : null
                         )}
                       </p>
                     </div>
