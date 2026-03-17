@@ -109,7 +109,7 @@ function RelayLayer() {
   return (
     <>
       {/* Relay markers */}
-      {enabled && relays.map(r => (
+      {enabled && relays.filter(r => validCoord(r.lat, r.lng)).map(r => (
         <Marker
           key={r.id}
           position={[r.lat, r.lng]}
@@ -266,13 +266,16 @@ function curvedArcPoints(
 ): [number, number][] {
   const [lat1, lng1] = from;
   const [lat2, lng2] = to;
-  // Midpoint
-  const midLat = (lat1 + lat2) / 2;
-  const midLng = (lng1 + lng2) / 2;
-  // Perpendicular offset (rotate direction 90°, scale by curvature)
+  // Guard: if coords are invalid or identical, return straight line
+  if (!isFinite(lat1) || !isFinite(lng1) || !isFinite(lat2) || !isFinite(lng2)) return [];
   const dLat = lat2 - lat1;
   const dLng = lng2 - lng1;
   const dist = Math.sqrt(dLat ** 2 + dLng ** 2);
+  // If same point or too close, return just two identical points (straight line)
+  if (dist < 1e-10) return [[lat1, lng1], [lat2, lng2]];
+  // Midpoint
+  const midLat = (lat1 + lat2) / 2;
+  const midLng = (lng1 + lng2) / 2;
   const offset = dist * curvature;
   // Control point: perpendicular from midpoint
   const ctrlLat = midLat - (dLng / dist) * offset;
@@ -306,9 +309,14 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
   const [loading, setLoading] = useState(true);
   const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
-  const cacheKey = `${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
+  // Guard against NaN coords — must be checked before any arithmetic
+  const coordsValid = validCoord(from[0], from[1]) && validCoord(to[0], to[1]);
+  const cacheKey = coordsValid
+    ? `${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`
+    : '';
 
   useEffect(() => {
+    if (!coordsValid) { setLoading(false); return; }
     const cached = osrmCache.get(cacheKey);
     if (cached) {
       setRoutePts(cached);
@@ -328,7 +336,9 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
         const route = data?.routes?.[0];
         const coords = route?.geometry?.coordinates;
         if (coords) {
-          const pts: [number, number][] = coords.map(([lng, lat]: [number, number]) => [lat, lng]);
+          const pts: [number, number][] = coords
+            .map(([lng, lat]: [number, number]) => [lat, lng] as [number, number])
+            .filter(([lat, lng]: [number, number]) => isFinite(lat) && isFinite(lng));
           osrmCache.set(cacheKey, pts);
           setRoutePts(pts);
           const labels = route.legs ? extractRoadLabels(route.legs, 6) : [];
@@ -346,8 +356,10 @@ function RoadReturnLine({ from, to, color, isLoop, endPointType }: RoadReturnLin
   }, [cacheKey]);
 
   const endLatLng: [number, number] = to;
-  const displayPts = routePts ?? curvedArcPoints(from, to, 28, 0.28);
+  const displayPts = coordsValid ? (routePts ?? curvedArcPoints(from, to, 28, 0.28)) : [];
   const opacity = loading ? 0.35 : 0.75;
+
+  if (!coordsValid || displayPts.length === 0) return null;
 
   return (
     <>
@@ -397,7 +409,10 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
   const [loading, setLoading] = useState(true);
   const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
-  const sorted = useMemo(() => [...stops].sort((a, b) => a.order - b.order), [stops]);
+  const sorted = useMemo(
+    () => [...stops].filter(s => validCoord(s.lat, s.lng)).sort((a, b) => a.order - b.order),
+    [stops]
+  );
 
   // Straight-line fallback
   const fallback = useMemo<[number, number][]>(
@@ -432,13 +447,14 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
         }
       } catch { /* ignore — fallback to centroid */ }
 
-      // 2. Build waypoints: use mairie coords if available, else centroid
+      // 2. Build waypoints: use mairie coords if available and valid, else centroid
       const waypoints = sorted.map(s => {
         const key = `${s.postalCode}:${s.name ?? ''}`;
         const m = maireMap[key];
-        const lng = m ? m.maireLng : s.lng;
-        const lat = m ? m.maireLat : s.lat;
-        return `${lng.toFixed(5)},${lat.toFixed(5)}`;
+        const useMairie = m && validCoord(m.maireLat, m.maireLng);
+        const lng = useMairie ? m!.maireLng : s.lng;
+        const lat = useMairie ? m!.maireLat : s.lat;
+        return `${(lng as number).toFixed(5)},${(lat as number).toFixed(5)}`;
       });
 
       const cacheKey = 'tour:' + waypoints.join(';');
@@ -459,7 +475,9 @@ function RoadTourLine({ stops, color }: RoadTourLineProps) {
         const route = data?.routes?.[0];
         const raw = route?.geometry?.coordinates;
         if (raw) {
-          const pts: [number, number][] = raw.map(([lng, lat]: [number, number]) => [lat, lng]);
+          const pts: [number, number][] = raw
+            .map(([lng, lat]: [number, number]) => [lat, lng] as [number, number])
+            .filter(([lat, lng]: [number, number]) => isFinite(lat) && isFinite(lng));
           osrmCache.set(cacheKey, pts);
           setRoutePts(pts);
           const labels = route.legs ? extractRoadLabels(route.legs, 10) : [];
@@ -554,7 +572,7 @@ function extractRoadLabels(legs: Array<{ steps: Array<{ name?: string; ref?: str
 function RoadRefMarkers({ labels }: { labels: RoadLabel[] }) {
   return (
     <>
-      {labels.map((l, i) => {
+      {labels.filter(l => validCoord(l.pos[0], l.pos[1])).map((l, i) => {
         const style = refStyle(l.ref);
         return (
           <Marker
@@ -597,10 +615,14 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
   const [durationMin, setDurationMin] = useState<number | null>(null);
   const [roadLabels, setRoadLabels] = useState<RoadLabel[]>([]);
 
+  const coordsValid = validCoord(from[0], from[1]) && validCoord(to[0], to[1]);
   const exclude = ROAD_TYPE_EXCLUDE[roadType] ?? '';
-  const cacheKey = `dep:${roadType}:${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`;
+  const cacheKey = coordsValid
+    ? `dep:${roadType}:${from[0].toFixed(5)},${from[1].toFixed(5)}-${to[0].toFixed(5)},${to[1].toFixed(5)}`
+    : '';
 
   useEffect(() => {
+    if (!coordsValid) { setLoading(false); return; }
     const cached = osrmCache.get(cacheKey);
     if (cached) {
       setRoutePts(cached);
@@ -624,7 +646,9 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
         const route = data?.routes?.[0];
         const coords = route?.geometry?.coordinates;
         if (coords) {
-          const pts: [number, number][] = coords.map(([lng, lat]: [number, number]) => [lat, lng]);
+          const pts: [number, number][] = coords
+            .map(([lng, lat]: [number, number]) => [lat, lng] as [number, number])
+            .filter(([lat, lng]: [number, number]) => isFinite(lat) && isFinite(lng));
           osrmCache.set(cacheKey, pts);
           setRoutePts(pts);
           if (route.distance) setDistKm(Math.round(route.distance / 100) / 10);
@@ -641,10 +665,12 @@ function DepartureRouteLine({ from, to, roadType, depotName, firstStopName }: De
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey]);
 
-  const displayPts = routePts ?? curvedArcPoints(from, to, 28, 0.28);
+  const displayPts = coordsValid ? (routePts ?? curvedArcPoints(from, to, 28, 0.28)) : [];
   const opacity = loading ? 0.4 : 0.85;
   const roadLabel = ROAD_TYPE_LABELS[roadType];
   const roadCode = ROAD_TYPE_CODE[roadType];
+
+  if (!coordsValid || displayPts.length === 0) return null;
 
   return (
     <>
@@ -847,12 +873,13 @@ function MapLegendOverlay({ villages, correctedStops, correctedTourInfo, tourInf
 function MapBoundsManager({ villages }: { villages: VillageStop[] }) {
   const map = useMap();
   useEffect(() => {
-    if (!villages || villages.length === 0) return;
-    if (villages.length === 1) {
-      map.setView([villages[0].lat, villages[0].lng], 13, { animate: true, duration: 1.2 });
+    const valid = (villages ?? []).filter(v => validCoord(v.lat, v.lng));
+    if (valid.length === 0) return;
+    if (valid.length === 1) {
+      map.setView([valid[0].lat, valid[0].lng], 13, { animate: true, duration: 1.2 });
       return;
     }
-    const bounds = L.latLngBounds(villages.map((v) => [v.lat, v.lng]));
+    const bounds = L.latLngBounds(valid.map((v) => [v.lat, v.lng]));
     map.fitBounds(bounds, { padding: [60, 60], animate: true, duration: 1.2 });
   }, [villages, map]);
   return null;
@@ -861,12 +888,13 @@ function MapBoundsManager({ villages }: { villages: VillageStop[] }) {
 function MapBoundsManagerGeneric({ points }: { points: { lat: number; lng: number }[] }) {
   const map = useMap();
   useEffect(() => {
-    if (!points || points.length === 0) return;
-    if (points.length === 1) {
-      map.setView([points[0].lat, points[0].lng], 13, { animate: true, duration: 1.2 });
+    const valid = (points ?? []).filter(p => validCoord(p.lat, p.lng));
+    if (valid.length === 0) return;
+    if (valid.length === 1) {
+      map.setView([valid[0].lat, valid[0].lng], 13, { animate: true, duration: 1.2 });
       return;
     }
-    const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng]));
+    const bounds = L.latLngBounds(valid.map((p) => [p.lat, p.lng]));
     map.fitBounds(bounds, { padding: [60, 60], animate: true, duration: 1.2 });
   }, [points, map]);
   return null;
@@ -877,12 +905,13 @@ function MapBoundsManagerGeneric({ points }: { points: { lat: number; lng: numbe
 function ZoomControls({ villages }: { villages?: VillageStop[] }) {
   const map = useMap();
   const fitAll = useCallback(() => {
-    if (!villages || villages.length === 0) return;
-    if (villages.length === 1) {
-      map.setView([villages[0].lat, villages[0].lng], 13, { animate: true, duration: 0.8 });
+    const valid = (villages ?? []).filter(v => validCoord(v.lat, v.lng));
+    if (valid.length === 0) return;
+    if (valid.length === 1) {
+      map.setView([valid[0].lat, valid[0].lng], 13, { animate: true, duration: 0.8 });
       return;
     }
-    const bounds = L.latLngBounds(villages.map((v) => [v.lat, v.lng]));
+    const bounds = L.latLngBounds(valid.map((v) => [v.lat, v.lng]));
     map.fitBounds(bounds, { padding: [60, 60], animate: true, duration: 0.8 });
   }, [map, villages]);
 
@@ -962,7 +991,9 @@ function MapSearchBarInner({ onCommuneSelect }: MapSearchBarProps) {
       lat: commune.lat,
       lng: commune.lng,
     };
-    map.flyTo([commune.lat, commune.lng], 13, { animate: true, duration: 1.0 });
+    if (validCoord(commune.lat, commune.lng)) {
+      map.flyTo([commune.lat, commune.lng], 13, { animate: true, duration: 1.0 });
+    }
     setSelected(mapped);
     setOpen(false);
     setQuery('');
@@ -1314,7 +1345,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
         {villages && villages.length > 0 && (
           <>
             <RoadTourLine stops={villages} color="#16a34a" />
-            {villages.map((village) => (
+            {villages.filter(v => validCoord(v.lat, v.lng)).map((village) => (
               <Marker
                 key={`${village.postalCode}-${village.order}`}
                 position={[village.lat, village.lng]}
@@ -1334,7 +1365,7 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
         {correctedStops && correctedStops.length > 0 && (
           <>
             <RoadTourLine stops={correctedStops} color={correctedTourInfo ? '#059669' : '#7c3aed'} />
-            {correctedStops.map((stop, i) => (
+            {correctedStops.filter(s => validCoord(s.lat, s.lng)).map((stop, i) => (
               <Marker
                 key={`corrected-${stop.postalCode}-${i}`}
                 position={[stop.lat, stop.lng]}
@@ -1364,6 +1395,8 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
             ? villages.reduce((a, b) => a.order > b.order ? a : b)
             : null;
           if (!lastStop) return null;
+          if (!validCoord(lastStop.lat, lastStop.lng)) return null;
+          if (!validCoord(endPoint.lat, endPoint.lng)) return null;
 
           const returnColor = endPoint.type === 'depot' ? '#f59e0b' : '#0ea5e9';
           const endLatLng: [number, number] = [endPoint.lat, endPoint.lng];
@@ -1386,9 +1419,10 @@ export function MapPanel({ villages, correctedStops, onCommuneSelect, tourInfo, 
         {/* ── Departure route simulation — depot → first stop ──────────── */}
         {(() => {
           if (!departurePoint || !departureRoadType) return null;
+          if (!validCoord(departurePoint.lat, departurePoint.lng)) return null;
           const stops = correctedStops ?? villages;
           if (!stops || stops.length === 0) return null;
-          const sorted = [...stops].sort((a, b) => a.order - b.order);
+          const sorted = [...stops].filter(s => validCoord(s.lat, s.lng)).sort((a, b) => a.order - b.order);
           const firstStop = sorted[0];
           if (!firstStop) return null;
           return (
